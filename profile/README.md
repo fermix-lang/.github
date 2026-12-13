@@ -33,9 +33,13 @@ We separate the core compiler from real-world systems wheels behind a versioned 
 
 ## Roadmap
 
-- **Now**: Zero-Rust self-hosted Stage-1 compiler (`bootstrap/stage1/` + fixed-point ISO C23 seed), ADR-11 unified surface syntax, ADR-12/13 zero-UB memory safety & zero-data-race concurrency (ASan + UBSan + TSan gate), zero-`unsafe` Rust resilient ABI hot-upgrade showcase, and 5+ adversarial real-world wheels (`SHA-256`, `LZ4`, `RESP`, `HTTP/1.1`, `Varint Ring`).
-- **Next**: Graduate standalone production wheels & packages into dedicated `fermix-lang` repositories, expand multi-repo package resolution and content-addressed build cache (`ADR-08`), deepen LSP / VS Code tooling, and broaden standard library collections & async/sync primitives.
-- **Later**: First-class native codegen backends alongside ISO C23, reproducible signed toolchain releases across Linux / Windows / macOS, and production cross-language resilient ABI gateways.
+Full phased specification: **[fermix-lang/fermix — Roadmap](https://github.com/fermix-lang/fermix/blob/main/docs/ROADMAP.en.md)** ([简体中文](https://github.com/fermix-lang/fermix/blob/main/docs/ROADMAP.md))
+
+- **Current (v0.2 Stage-1)**: Pure-Fermix Stage-1 self-hosting & zero-Rust ISO C23 seed, zero-UB single-thread foundation (`-fwrapv`, default `fermix_trap` bounds checks, bitmask interval narrowing), `'static`-free zero-data-race concurrency (ASan + UBSan + TSan triad), `"FMX1"` resilient ABI hot-upgrades with zero-`unsafe` Rust bindings, and 7+ real-world systems wheels (`SHA-256`, `LZ4`, `RESP`, `HTTP/1.1`, `Varint Ring`, `Packet Kernel`, `ABI Hot-Upgrade`, plus `fmx_crc32` in `fermix-wheels`).
+- **Phase 1 (Engineering Consolidation)**: Contract-scoped test discipline & CI wheel wiring, Stage-1 native generic stdlib containers (`Vec[T]`, `HashMap[K, V]`), self-hosted `fmt` & JSON-RPC `lsp` + upgraded VS Code extension.
+- **Phase 2 (Bare-Metal & Kernel Foundations)**: `--freestanding` runtime-free mode, pluggable `fermix_trap`/panic hooks, MMIO `volatile` & explicit atomic memory orderings (`Acquire`/`Release`/`SeqCst`), `@section`/`@interrupt`/linker-script integration, bare-metal `raw(Asm)`, and ILP32 + LP64 cross-compilation verification.
+- **Ultimate Dogfooding Milestone (Planned Standalone Repo)**: Build an **operating system kernel from scratch in pure Fermix** under `fermix-lang/` once Phase 2 bare-metal foundations land — the gold-standard stress test of zero-UB defaults, fine-grained `raw(Mem|Asm)` auditability, `--freestanding`, and `"FMX1"` resilient driver ABI.
+- **Phase 3 (Ecosystem & Native Backends)**: Structured async & networking I/O, DWARF/PDB debugging with pretty-printers, package distribution & lockfile supply chain, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
 
 ## Community & Contributing
 
