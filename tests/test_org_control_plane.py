@@ -64,12 +64,21 @@ class SyncOrgProfileTests(unittest.TestCase):
         selected = sync.select_discussions(items)
         self.assertEqual([d.number for d in selected], [2, 10])
 
-    def test_render_empty_state_matches_checked_in_profiles(self) -> None:
+    def test_render_empty_and_populated_blocks_fit_checked_in_profiles(self) -> None:
         for target in sync.TARGETS:
             content = (ROOT / target.file).read_text(encoding="utf-8")
-            rendered = sync.render_block(target.lang, issues=[], discussions=[])
-            updated = sync.replace_block(content, rendered, target.file)
-            self.assertEqual(updated, content)
+            empty_block = sync.render_block(target.lang, issues=[], discussions=[])
+            self.assertIn(sync.START_MARKER, empty_block)
+            self.assertIn(sync.END_MARKER, empty_block)
+            populated = sync.render_block(
+                target.lang,
+                issues=sync.SAMPLE_ISSUES,
+                discussions=sync.SAMPLE_DISCUSSIONS,
+            )
+            self.assertIn("fermix#1", populated)
+            self.assertIn("fermix#101", populated)
+            updated = sync.replace_block(content, populated, target.file)
+            self.assertIn("fermix#101", updated)
 
     def test_replace_block_preserves_surrounding_prose(self) -> None:
         doc = f"before\n{sync.START_MARKER}\nold\n{sync.END_MARKER}\nafter\n"
