@@ -33,13 +33,11 @@ We separate the core compiler from real-world systems wheels behind a versioned 
 
 ## Roadmap
 
-Full phased specification: **[fermix-lang/fermix — Roadmap](https://github.com/fermix-lang/fermix/blob/main/docs/ROADMAP.en.md)** ([简体中文](https://github.com/fermix-lang/fermix/blob/main/docs/ROADMAP.md))
+Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public TODO](https://github.com/fermix-lang/fermix/discussions/33)**
 
-- **Current (v0.2 Stage-1)**: Pure-Fermix Stage-1 self-hosting & zero-Rust ISO C23 seed, zero-UB single-thread foundation (`-fwrapv`, default `fermix_trap` bounds checks, bitmask interval narrowing), `'static`-free zero-data-race concurrency (ASan + UBSan + TSan triad), `"FMX1"` resilient ABI hot-upgrades with zero-`unsafe` Rust bindings, and 7+ real-world systems wheels (`SHA-256`, `LZ4`, `RESP`, `HTTP/1.1`, `Varint Ring`, `Packet Kernel`, `ABI Hot-Upgrade`, plus `fmx_crc32` in `fermix-wheels`).
-- **Phase 1 (Engineering Consolidation)**: Contract-scoped test discipline & CI wheel wiring, Stage-1 native generic stdlib containers (`Vec[T]`, `HashMap[K, V]`), self-hosted `fmt` & JSON-RPC `lsp` + upgraded VS Code extension.
-- **Phase 2 (Bare-Metal & Kernel Foundations)**: `--freestanding` runtime-free mode, pluggable `fermix_trap`/panic hooks, MMIO `volatile` & explicit atomic memory orderings (`Acquire`/`Release`/`SeqCst`), `@section`/`@interrupt`/linker-script integration, bare-metal `raw(Asm)`, and ILP32 + LP64 cross-compilation verification.
-- **Ultimate Dogfooding Milestone (Planned Standalone Repo)**: Build an **operating system kernel from scratch in pure Fermix** under `fermix-lang/` once Phase 2 bare-metal foundations land — the gold-standard stress test of zero-UB defaults, fine-grained `raw(Mem|Asm)` auditability, `--freestanding`, and `"FMX1"` resilient driver ABI.
-- **Phase 3 (Ecosystem & Native Backends)**: Structured async & networking I/O, DWARF/PDB debugging with pretty-printers, package distribution & lockfile supply chain, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
+- **Now**: Zero-Rust self-hosted Stage-1 compiler (`bootstrap/stage1/` + byte-for-byte ISO C23 seed), zero-UB single-thread foundation (`-fwrapv`, default `fermix_trap` bounds checks, bitmask interval narrowing), `'static`-free zero-data-race concurrency (ASan + UBSan + TSan triad), `"FMX1"` resilient ABI hot-upgrades with zero-`unsafe` Rust bindings, and 7+ real-world systems wheels (`SHA-256`, `LZ4`, `RESP2`, `HTTP/1.1`, `Varint Ring`, `Packet Kernel`, `ABI Hot-Upgrade`, plus `fmx_crc32` in `fermix-wheels`).
+- **Next**: Contract-scoped test hygiene & 5-wheel CI gating, Stage-1 native generic stdlib containers (`Vec[T]`, `HashMap[K, V]`, `RingBuf[T]`), self-hosted `fmt` & JSON-RPC `lsp` + enhanced VS Code extension, and bare-metal foundations (`--freestanding`, pluggable `fermix_trap`, MMIO `volatile`, atomic memory orderings, `@section`/`@interrupt`, `raw(Asm)`, ILP32/LP64 cross-compilation).
+- **Later**: **Ultimate Dogfooding Milestone** — a future standalone repository under `fermix-lang/` building a bootable **operating system kernel from scratch in pure Fermix** once bare-metal foundations land; alongside structured async & networking I/O, DWARF/PDB debugging, package supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
 
 ## Community & Contributing
 
