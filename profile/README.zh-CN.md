@@ -46,10 +46,16 @@ flowchart LR
 
 ### 实时动态 · 开放中的社区协作
 
-当前 `fermix-lang` 组织下暂无待认领的开放讨论或 `help wanted` / `wheel-testing` 悬赏任务。
+#### 开放中的社区讨论（Discussions）
 
-- 发起语言设计讨论、问答或真实轮子提案：前往 [fermix-lang/fermix Discussions](https://github.com/fermix-lang/fermix/discussions)
-- 提交造轮子暴露的编译器最小复现或认领工程任务：前往 [fermix-lang/fermix Issues](https://github.com/fermix-lang/fermix/issues)
+- [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
+
+#### 开放中的工程与轮子压测悬赏（Issues）
+
+- [fermix#29 — chore(test): enforce contract test discipline, slim redundant Stage-1 tests, and wire 5 wheels into CI](https://github.com/fermix-lang/fermix/issues/29) · `wheel-testing`
+- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@interr](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
+- [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
+- [fermix#30 — feat(std): implement Stage-1 native generic containers (Vec\[T\], HashMap\[K, V\], RingBuf\[T\])](https://github.com/fermix-lang/fermix/issues/30) · `help wanted`
 
 _本区块由 `fermix-lang` 组织下所有公开仓库的 Discussions 与 Issues 自动刷新。_
 <!-- AUTO:END -->

@@ -46,10 +46,16 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 
 ### Live Signals · Open Community Work
 
-No open Discussions or `help wanted` / `wheel-testing` issues are currently queued across `fermix-lang` repositories.
+#### Community Discussions
 
-- Start a design thread, Q&A, or wheel proposal in [fermix-lang/fermix Discussions](https://github.com/fermix-lang/fermix/discussions)
-- Report a minimal compiler reproduction or claim an issue in [fermix-lang/fermix Issues](https://github.com/fermix-lang/fermix/issues)
+- [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
+
+#### Open Help-Wanted & Wheel-Testing Issues
+
+- [fermix#29 — chore(test): enforce contract test discipline, slim redundant Stage-1 tests, and wire 5 wheels into CI](https://github.com/fermix-lang/fermix/issues/29) · `wheel-testing`
+- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@interr](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
+- [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
+- [fermix#30 — feat(std): implement Stage-1 native generic containers (Vec\[T\], HashMap\[K, V\], RingBuf\[T\])](https://github.com/fermix-lang/fermix/issues/30) · `help wanted`
 
 _Refreshed automatically from GitHub Discussions & Issues across public `fermix-lang` repositories._
 <!-- AUTO:END -->
