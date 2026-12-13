@@ -33,9 +33,11 @@ We separate the core compiler from real-world systems wheels behind a versioned 
 
 ## Roadmap
 
-- **Now**: Zero-Rust self-hosted Stage-1 compiler (`bootstrap/stage1/` + fixed-point ISO C23 seed), ADR-11 unified surface syntax, ADR-12/13 zero-UB memory safety & zero-data-race concurrency (ASan + UBSan + TSan gate), zero-`unsafe` Rust resilient ABI hot-upgrade showcase, and 5+ adversarial real-world wheels (`SHA-256`, `LZ4`, `RESP`, `HTTP/1.1`, `Varint Ring`).
-- **Next**: Graduate standalone production wheels & packages into dedicated `fermix-lang` repositories, expand multi-repo package resolution and content-addressed build cache (`ADR-08`), deepen LSP / VS Code tooling, and broaden standard library collections & async/sync primitives.
-- **Later**: First-class native codegen backends alongside ISO C23, reproducible signed toolchain releases across Linux / Windows / macOS, and production cross-language resilient ABI gateways.
+Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public TODO](https://github.com/fermix-lang/fermix/discussions/33)**
+
+- **Now**: Zero-Rust self-hosted Stage-1 compiler (`bootstrap/stage1/` + byte-for-byte ISO C23 seed), zero-UB single-thread foundation (`-fwrapv`, default `fermix_trap` bounds checks, bitmask interval narrowing), `'static`-free zero-data-race concurrency (ASan + UBSan + TSan triad), `"FMX1"` resilient ABI hot-upgrades with zero-`unsafe` Rust bindings, and 7+ real-world systems wheels (`SHA-256`, `LZ4`, `RESP2`, `HTTP/1.1`, `Varint Ring`, `Packet Kernel`, `ABI Hot-Upgrade`, plus `fmx_crc32` in `fermix-wheels`).
+- **Next**: Contract-scoped test hygiene & 5-wheel CI gating, Stage-1 native generic stdlib containers (`Vec[T]`, `HashMap[K, V]`, `RingBuf[T]`), self-hosted `fmt` & JSON-RPC `lsp` + enhanced VS Code extension, and bare-metal foundations (`--freestanding`, pluggable `fermix_trap`, MMIO `volatile`, atomic memory orderings, `@section`/`@interrupt`, `raw(Asm)`, ILP32/LP64 cross-compilation).
+- **Later**: **Ultimate Dogfooding Milestone** — a future standalone repository under `fermix-lang/` building a bootable **operating system kernel from scratch in pure Fermix** once bare-metal foundations land; alongside structured async & networking I/O, DWARF/PDB debugging, package supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
 
 ## Community & Contributing
 

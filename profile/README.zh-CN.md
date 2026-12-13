@@ -33,9 +33,11 @@ flowchart LR
 
 ## 路线图
 
-- **Now（已落地）**：零 Rust 依赖的 Stage-1 自举编译器与逐字节固定点 ISO C23 引导种子、ADR-11 统一表层语法、ADR-12/13 零 UB 内存安全与零数据竞争并发（ASan + UBSan + TSan 门禁）、零 `unsafe` Rust 弹性 ABI 热升级演示，以及 5+ 个真实对抗系统轮子（`SHA-256`、`LZ4`、`RESP`、`HTTP/1.1`、`Varint Ring`）。
-- **Next（近期推进）**：将成熟的系统轮子与工程库孵化为 `fermix-lang` 独立仓库、完善多仓包依赖解析与全局内容寻址缓存（`ADR-08`）、增强 LSP 与编辑器体验、持续扩展纯 Fermix 标准库容器与并发原语。
-- **Later（远期演进）**：在 ISO C23 一等后端之外推进原生代码生成后端、提供跨 Linux / Windows / macOS 的可复现签名发行包，以及生产级多语言弹性 ABI 网关生态。
+完整分阶段路线图与公开待办见 **[fermix-lang/fermix#33 — 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33)**
+
+- **Now（已落地）**：零 Rust 自举 Stage-1 编译器与逐字节 ISO C23 引导种子、零 UB 单线程地基（`-fwrapv` + 默认越界 `fermix_trap` + 位掩码区间收窄）、无 `'static` 零数据竞争并发（ASan + UBSan + TSan 三合一门禁）、`"FMX1"` 弹性 ABI 热升级与零 `unsafe` Rust 绑定，以及 7+ 个实战系统轮子（`SHA-256`、`LZ4`、`RESP2`、`HTTP/1.1`、`Varint Ring`、`Packet Kernel`、`ABI Hot-Upgrade` 与 `fermix-wheels` 下的 `fmx_crc32`）。
+- **Next（近期推进）**：契约级测试纪律与 5 个实战轮子入 CI、Stage-1 原生泛型标准库容器（`Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、将 `fmt` 与 JSON-RPC `lsp` 迁入 `fermix1` 并增强 VS Code 扩展，以及裸机与内核基础能力（`--freestanding`、可插拔 `fermix_trap`、MMIO `volatile`、显式原子内存序、`@section`/`@interrupt`、`raw(Asm)`、ILP32/LP64 交叉编译）。
+- **Later（远期演进）**：**终极狗粮里程碑**——待裸机基础能力就绪后，在 `fermix-lang/` 下启动独立仓库**用纯 Fermix 从零手搓可引导操作系统内核**；并推进结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
 
 ## 社区协作与参与
 
