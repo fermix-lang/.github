@@ -13,17 +13,24 @@ on:
         required: false
         type: boolean
         default: true
+      validate_check_directives:
+        description: Whether to pre-validate Check/Done Issue directives via dry-run
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+  issues: read
 
 jobs:
   governance:
-    name: PR Metadata Governance & Actionlint
+    name: PR Metadata Governance, Checklist Dry-Run & Actionlint
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
+      issues: read
     steps:
       - name: Checkout caller repository
         if: inputs.run_actionlint
@@ -31,22 +38,32 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout fermix-lang governance script
+      - name: Checkout fermix-lang governance scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: fermix-lang/.github
           ref: ${{ inputs.control_plane_ref }}
           path: .fermix-control-plane
-          sparse-checkout: scripts/verify_governance.py
+          sparse-checkout: |
+            scripts/verify_governance.py
+            scripts/sync_issue_checklist.py
           persist-credentials: false
 
-      - name: Validate PR title and bilingual body
+      - name: Validate PR title, tracking ref, and bilingual body
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: python3 .fermix-control-plane/scripts/verify_governance.py --pr-only
+
+      - name: Pre-validate Check/Done Issue checklist directives (dry-run)
+        if: inputs.validate_check_directives && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 .fermix-control-plane/scripts/sync_issue_checklist.py --dry-run --strict
 
       - name: Run actionlint on caller workflows
         if: inputs.run_actionlint
