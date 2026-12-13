@@ -26,7 +26,9 @@ python3 scripts/sync_org_profile.py --offline --dry-run
 
 - **[fermix-lang Organization](https://github.com/fermix-lang)** — Organization overview
 - **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** — Fermix language specification, self-hosted Stage-1 compiler, zero-Rust C23 seed, stdlib, and resilient ABI
-- **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** — Real-world pure-Fermix systems infrastructure wheels decoupled via `TOOLCHAIN.toml`
+- **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** — GNU-style userland & systems software wheels decoupled via `TOOLCHAIN.toml`
+- **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** — Standalone bare-metal `x86_64` operating system kernel written in Fermix (QEMU CI)
+- **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** — Formal Lean 4 metatheory & memory-safety proofs for Fermix
 
 ## License
 

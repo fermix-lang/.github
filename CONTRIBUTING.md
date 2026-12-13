@@ -9,7 +9,9 @@ Thanks for contributing to **Fermix** and its real-world systems wheel ecosystem
 | Topic | Repository |
 | --- | --- |
 | Language spec (`SPEC.md`), Stage-1 self-hosted compiler, Stage-0 reference, stdlib, resilient ABI, VS Code syntax extension | [fermix-lang/fermix](https://github.com/fermix-lang/fermix) |
-| Real-world pure-Fermix systems wheels (checksums, crypto, codecs, wire protocols, dogfooding benchmarks) | [fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels) |
+| GNU-style userland software & systems wheels (checksums, crypto, codecs, wire protocols, dogfooding benchmarks) | [fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels) |
+| Bare-metal `x86_64` operating system kernel, boot trampoline, HAL, and QEMU boot tests | [fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os) |
+| Lean 4 formal metatheory and memory-safety proofs | [fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal) |
 | Organization landing page, community health defaults, live-signal profile sync automation | [fermix-lang/.github](https://github.com/fermix-lang/.github) |
 
 ## Ground Rules
