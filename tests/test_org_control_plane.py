@@ -14,9 +14,21 @@ import verify_governance as gov  # noqa: E402
 
 
 class SyncOrgProfileTests(unittest.TestCase):
+    def test_default_repos_cover_four_core_repositories(self) -> None:
+        self.assertEqual(
+            set(sync.DEFAULT_REPOS),
+            {"fermix", "fermix-formal", "fermix-wheels", "fermix-os"},
+        )
+
     def test_sanitize_title_escapes_brackets_and_collapses_whitespace(self) -> None:
         raw = "  [Wheel]\n  HTTP/1.1\tparser  "
         self.assertEqual(sync.sanitize_title(raw), r"\[Wheel\] HTTP/1.1 parser")
+
+    def test_sanitize_title_truncates_cleanly_with_ellipsis(self) -> None:
+        raw = "a" * (sync.MAX_TITLE_LENGTH + 20)
+        sanitized = sync.sanitize_title(raw)
+        self.assertEqual(len(sanitized), sync.MAX_TITLE_LENGTH)
+        self.assertTrue(sanitized.endswith("…"))
 
     def test_merge_issues_deduplicates_and_unions_labels_in_canonical_order(self) -> None:
         first = sync.OrgIssue(
@@ -40,7 +52,52 @@ class SyncOrgProfileTests(unittest.TestCase):
         self.assertEqual(merged[0].labels, ("help wanted", "wheel-testing", "good first issue"))
         self.assertEqual(merged[0].updated_at, "2026-12-02T00:00:00Z")
 
-    def test_select_discussions_prefers_pinned_then_recent(self) -> None:
+    def test_merge_issues_preserves_all_four_repos_when_one_repo_is_busy(self) -> None:
+        busy_fermix = [
+            sync.OrgIssue(
+                repo="fermix",
+                number=idx,
+                title=f"Compiler issue #{idx}",
+                html_url=f"https://github.com/fermix-lang/fermix/issues/{idx}",
+                labels=("help wanted",),
+                updated_at=f"2026-12-13T10:0{idx}:00Z",
+            )
+            for idx in range(1, 7)
+        ]
+        siblings = [
+            sync.OrgIssue(
+                repo="fermix-formal",
+                number=1,
+                title="Lean proof roadmap",
+                html_url="https://github.com/fermix-lang/fermix-formal/issues/1",
+                labels=("help wanted",),
+                updated_at="2026-12-12T00:00:00Z",
+            ),
+            sync.OrgIssue(
+                repo="fermix-wheels",
+                number=2,
+                title="Userland wheels roadmap",
+                html_url="https://github.com/fermix-lang/fermix-wheels/issues/2",
+                labels=("wheel-testing",),
+                updated_at="2026-12-12T00:00:00Z",
+            ),
+            sync.OrgIssue(
+                repo="fermix-os",
+                number=2,
+                title="Kernel milestones",
+                html_url="https://github.com/fermix-lang/fermix-os/issues/2",
+                labels=("help wanted",),
+                updated_at="2026-12-12T00:00:00Z",
+            ),
+        ]
+        merged = sync.merge_issues([busy_fermix, siblings], limit=6)
+        self.assertEqual(len(merged), 6)
+        self.assertEqual(
+            {item.repo for item in merged},
+            {"fermix", "fermix-formal", "fermix-wheels", "fermix-os"},
+        )
+
+    def test_select_discussions_prefers_pinned_and_avoids_cross_repo_collisions(self) -> None:
         items = [
             sync.OrgDiscussion(
                 repo="fermix",
@@ -60,9 +117,21 @@ class SyncOrgProfileTests(unittest.TestCase):
                 updated_at="2026-12-01T00:00:00Z",
                 pinned=True,
             ),
+            sync.OrgDiscussion(
+                repo="fermix-wheels",
+                number=2,
+                title="Wheels discussion #2",
+                url="https://github.com/fermix-lang/fermix-wheels/discussions/2",
+                category="Ideas",
+                updated_at="2026-12-11T00:00:00Z",
+                pinned=False,
+            ),
         ]
         selected = sync.select_discussions(items)
-        self.assertEqual([d.number for d in selected], [2, 10])
+        self.assertEqual(
+            [(d.repo, d.number) for d in selected],
+            [("fermix", 2), ("fermix", 10), ("fermix-wheels", 2)],
+        )
 
     def test_render_empty_and_populated_blocks_fit_checked_in_profiles(self) -> None:
         for target in sync.TARGETS:
@@ -77,6 +146,9 @@ class SyncOrgProfileTests(unittest.TestCase):
             )
             self.assertIn("fermix#1", populated)
             self.assertIn("fermix#101", populated)
+            self.assertIn("fermix-formal#1", populated)
+            self.assertIn("fermix-wheels#2", populated)
+            self.assertIn("fermix-os#2", populated)
             updated = sync.replace_block(content, populated, target.file)
             self.assertIn("fermix#101", updated)
 
@@ -95,6 +167,14 @@ class VerifyGovernanceTests(unittest.TestCase):
         self.assertEqual(gov.check_profile_markers(ROOT), [])
         self.assertEqual(gov.check_actions_sha_pinning(ROOT), [])
         self.assertEqual(gov.check_brand_hygiene(ROOT), [])
+
+    def test_notify_org_sync_workflow_enforces_least_privilege_contract(self) -> None:
+        wf = (ROOT / ".github" / "workflows" / "notify-org-sync.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_call:", wf)
+        self.assertIn("contents: read", wf)
+        self.assertIn("org_sync_dispatch_token:", wf)
+        self.assertIn("https://api.github.com/repos/fermix-lang/.github/dispatches", wf)
+        self.assertIn("github.repository_owner == 'fermix-lang'", wf)
 
     def test_pr_metadata_accepts_plain_zh_heading_before_summary(self) -> None:
         body = "## 简体中文\n\n摘要\n\n## Summary\n\nSummary.\n\n## Verification\n\n- [x] Tested\n"
