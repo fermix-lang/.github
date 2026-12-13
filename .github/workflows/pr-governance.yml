@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       validate_check_directives:
-        description: Whether to pre-validate Check:/Done: Issue directives via dry-run
+        description: Whether to pre-validate Check/Done Issue directives via dry-run
         required: false
         type: boolean
         default: true
@@ -57,7 +57,7 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: python3 .fermix-control-plane/scripts/verify_governance.py --pr-only
 
-      - name: Pre-validate Check:/Done: Issue checklist directives (dry-run)
+      - name: Pre-validate Check/Done Issue checklist directives (dry-run)
         if: inputs.validate_check_directives && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
         env:
           GITHUB_TOKEN: ${{ github.token }}

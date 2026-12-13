@@ -51,7 +51,7 @@ jobs:
             python3 scripts/verify_governance.py
           fi
 
-      - name: Pre-validate Check:/Done: directives on PR (dry-run)
+      - name: Pre-validate Check/Done directives on PR (dry-run)
         if: github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
