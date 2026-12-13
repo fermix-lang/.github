@@ -1,0 +1,46 @@
+name: Sync Organization Profile
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [org-sync]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: org-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Refresh Live Signals in Profile READMEs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Governance & unit tests
+        run: |
+          python3 scripts/verify_governance.py
+          python3 -m unittest discover -s tests -v
+
+      - name: Refresh auto-generated profile blocks
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/sync_org_profile.py
+
+      - name: Commit and push when content changed
+        run: |
+          if git diff --quiet -- profile/README.md profile/README.zh-CN.md; then
+            echo "No profile changes; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add profile/README.md profile/README.zh-CN.md
+          git commit -m "chore: sync org profile discussion & issue signals [skip ci]"
+          git push

@@ -1,0 +1,55 @@
+# fermix-lang Organization Governance
+
+<h3>English | <a href="#简体中文">简体中文</a></h3>
+
+## Overview
+
+**fermix-lang** is an independent, non-commercial open-source organization stewarding the Fermix programming language, its self-hosted compiler (`fermix-lang/fermix`), organization control plane (`fermix-lang/.github`), and future real-world systems wheels. At the current stage, `fermix-lang` is **not** a legal entity or commercial organization; it operates under a **single-maintainer (BDFL) model** backed by deterministic mechanical CI gates and structured AI coding agent collaboration.
+
+## Roles & Decision-Making
+
+- **Lead Maintainer (BDFL)**: Holds organization administration, repository lifecycle management, release publishing, and final merge authority across all `fermix-lang` repositories.
+- **Contributors**: Anyone opening issues, reporting minimal compiler reproductions discovered while building real wheels, improving docs/specs, or submitting pull requests.
+- **Automation & AI Agents**: Agents operate strictly on short-lived branches (`agent/*`, `feat/*`, `fix/*`, `exp/*`), must pass all deterministic CI gates, and **never** push directly to protected default branches (`main`) or self-merge pull requests.
+  - **Allowlisted machine-sync exception (`fermix-lang/.github` only)**: Only the scheduled `github-actions[bot]` workflow `org-sync.yml` (updating solely the `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks in `profile/README*.md`) is permitted to commit directly to `fermix-lang/.github`'s `main` branch. All script, workflow, and governance changes still require pull requests.
+
+### Evolving Toward Multi-Maintainer Governance
+
+As external contributors become regular maintainers of the compiler, standard library, or standalone wheel repositories, review and triage responsibilities can be delegated via per-repository permissions while keeping organization ownership and release secrets strictly scoped.
+
+## Engineering & Dogfooding Principles
+
+1. **Wheel-Driven Stress Testing**: Real-world systems wheels (crypto, codecs, protocols, ABI gateways) serve as first-class compiler verification workloads under C23 (ASan + UBSan + TSan) and zero-`unsafe` Rust hosts. Compiler gaps uncovered by wheels must be recorded as minimal reproductions and fixed directly rather than silently bypassed.
+2. **ADR-First Architecture**: Significant language, ABI, compiler pipeline, or multi-repo boundary changes require a concise ADR in `docs/DECISIONS.md` (and `docs/DECISIONS.en.md`) before implementation.
+3. **Mechanical Gates & Supply-Chain Hygiene**: All third-party GitHub Actions must be pinned to 40-character commit SHAs with minimal `permissions:`, PR titles must follow English Conventional Commits, and PR descriptions must lead with a plain `## 简体中文` section before `## Summary`.
+4. **Dual Licensing**: Repositories under `fermix-lang` are dual-licensed under **Apache-2.0 OR MulanPSL-2.0** unless explicitly stated otherwise.
+
+## Sponsorship & Non-SLA Disclaimer
+
+- **Voluntary support**: Ko-fi and Afdian sponsorships support CI compute, testing infrastructure, and long-term open-source maintenance.
+- **No SLA / no warranty**: All software and specifications are provided "as is" under their open-source licenses without commercial uptime or warranty guarantees.
+
+---
+
+<h2 id="简体中文">fermix-lang 组织治理规范</h2>
+
+## 现阶段定位
+
+**fermix-lang** 是一个独立、非商业化的开源组织，负责维护 Fermix 编程语言、自举编译器（`fermix-lang/fermix`）、组织控制面（`fermix-lang/.github`）及后续孵化出的真实系统基建轮子仓库。**现阶段 `fermix-lang` 尚未设立法律实体或全职团队**，采用 **单人核心维护（BDFL）+ 确定性机械门禁 + AI Agent 规范协作** 的轻量治理模式。
+
+## 角色与决策机制
+
+- **核心维护者（BDFL）**：掌握组织管理、仓库治理、版本发布及所有 PR 的最终合入决策权。
+- **社区贡献者**：通过提交 Issue、反馈造轮子时发现的编译器最小复现、完善语言规范或提交 PR 参与共建。
+- **自动化与 AI Agent**：仅可在独立分支（`agent/*`、`feat/*`、`fix/*`、`exp/*`）工作，必须通过全部确定性 CI 门禁，**严禁直推受保护默认分支（`main`）或擅自合入 PR**。
+  - **机器定时同步白名单例外（仅限 `fermix-lang/.github`）**：仅允许 `github-actions[bot]` 通过定时工作流 `org-sync.yml`（仅更新 `profile/README*.md` 的 `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` 托管区块）直接向 `fermix-lang/.github` 的 `main` 提交；任何脚本、工作流或治理文档修改仍必须走 PR。
+
+随着稳定贡献者成长，未来可通过仓库级细粒度权限逐步授权子系统或独立轮子仓库维护者，同时保持组织管理与发布级 Secrets 的最小化隔离。
+
+## 工程与狗粮验证原则
+
+1. **以造真实基建检验编译器**：用纯 Fermix 编写的真实系统轮子（密码学、编解码、协议状态机、跨语言网关）在 C23（ASan + UBSan + TSan）与零 `unsafe` Rust 双宿主下作为一等压测载荷；造轮子暴露出的任何编译器缺陷严禁静默绕过，必须保留最小复现并彻底修复。
+2. **先 ADR 后大改**：涉及语言语义、ABI、编译管线或跨仓契约的重大调整，须先在 `docs/DECISIONS.md`（及 `.en.md`）记录三句式 ADR。
+3. **机械门禁与供应链底线**：全部第三方 GitHub Actions 必须锁定 40 位完整 Commit SHA 并声明最小权限 `permissions:`；PR 标题使用英文 Conventional Commits，正文顶部使用原生 `## 简体中文` 章节（禁止套 `<details>`）置于 `## Summary` 之前。
+4. **双协议发布**：除非另有说明，`fermix-lang` 下仓库统一采用 **Apache-2.0 OR MulanPSL-2.0** 双协议开源。
+5. **赞助与免责声明**：Ko-fi / 爱发电赞助仅用于开源基础设施与长期维护；软件与规范按“现状”提供，不附带商业 SLA 承诺。

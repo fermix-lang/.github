@@ -1,0 +1,54 @@
+name: CI · fermix-lang Control Plane
+run-name: CI · ${{ github.ref_name }} · ${{ github.event_name }}
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Governance & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
+      - name: Ruff lint
+        run: uv run --with ruff ruff check scripts tests
+
+      - name: Mypy strict typecheck
+        run: uv run --with mypy mypy scripts tests
+
+      - name: Repository & PR governance gate
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python3 scripts/verify_governance.py --check-pr
+          else
+            python3 scripts/verify_governance.py
+          fi
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Dry-run offline profile sync
+        run: python3 scripts/sync_org_profile.py --offline --dry-run

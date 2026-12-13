@@ -1,0 +1,22 @@
+<!-- PR Title: use English Conventional Commits, e.g. feat(check): enforce definition-site generic bounds -->
+
+## 简体中文
+
+<!-- 用简体中文简述改了什么、为什么改、对外或对工作流/编译器的影响，方便维护者在桌面端和移动端直接阅读拍板 -->
+
+## Summary
+
+<!-- Describe what changed, why it matters, and any user-visible or cross-repo impact in English. -->
+
+## Related Issues / Discussions / ADRs
+
+<!-- Closes #... / Refs fermix-lang/fermix#... / Refs ADR-12 -->
+
+## Verification
+
+<!-- Check `[x]` only for checks you actually ran; leave unrun items as `[ ]`. -->
+
+- [ ] Formatting & static lint checks passed
+- [ ] Type checks & automated unit/integration tests passed
+- [ ] Repository governance & sync checks passed
+- [ ] Docs-only / config-only change (verified locally & handed to CI)
