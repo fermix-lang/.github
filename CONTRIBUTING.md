@@ -8,9 +8,9 @@ Thanks for contributing to **Fermix** and its real-world systems wheel ecosystem
 
 | Topic | Repository |
 | --- | --- |
-| Language spec (`SPEC.md`), Stage-1 self-hosted compiler, Stage-0 reference, stdlib, resilient ABI, VS Code syntax extension, showcase wheels | [fermix-lang/fermix](https://github.com/fermix-lang/fermix) |
+| Language spec (`SPEC.md`), Stage-1 self-hosted compiler, Stage-0 reference, stdlib, resilient ABI, VS Code syntax extension | [fermix-lang/fermix](https://github.com/fermix-lang/fermix) |
+| Real-world pure-Fermix systems wheels (checksums, crypto, codecs, wire protocols, dogfooding benchmarks) | [fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels) |
 | Organization landing page, community health defaults, live-signal profile sync automation | [fermix-lang/.github](https://github.com/fermix-lang/.github) |
-| Standalone real-world wheel repositories (as they graduate from `examples/`) | Corresponding repository under [fermix-lang](https://github.com/fermix-lang) |
 
 ## Ground Rules
 

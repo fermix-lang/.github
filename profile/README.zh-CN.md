@@ -15,20 +15,21 @@
 ```mermaid
 flowchart LR
   C["fermix-lang/fermix<br/>Stage-1 自举编译器 · 语言规范 · 稳定 ABI"]
-  G["双宿主机械门禁<br/>ISO C23 (ASan / UBSan / TSan) 与零 unsafe Rust"]
-  W["真实系统基建轮子生态<br/>密码学 · 编解码 · 协议状态机 · 跨语言网关"]
-  C --> G --> W
+  T["TOOLCHAIN.toml 版本化契约<br/>40 位 Commit SHA · 零 Rust ISO C23 种子"]
+  W["fermix-lang/fermix-wheels<br/>纯 Fermix 真实系统基建轮子 (ASan / UBSan / TSan)"]
+  C --> T --> W
   W -- "暴露编译器缺口与最小复现" --> C
 ```
 
 ## 核心仓库与架构
 
+我们通过版本化的 `TOOLCHAIN.toml` 工具链契约将编译器本体与真实系统基建轮子拆分为独立仓库，彻底消除跨仓胶水脚本，让每个轮子以真实外部用户视角持续压测编译器：
+
 | 仓库 | 核心职责 | 适合哪类协作者 |
 | --- | --- | --- |
-| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | 语言规范（`SPEC.md`）、已冻结的 Rust Stage-0 参考实现、纯 Fermix Stage-1 自举编译器与可审计 C23 种子、零 `raw(FFI)` RAII 标准库、`"FMX1"` 弹性 ABI、VS Code 语法扩展及高密度对抗测试轮子（`fmx_sha256`、`fmx_lz4`、`fmx_resp`、`fmx_http1`、`fmx_varint_ring`、`resilient_abi_upgrade`） | 编译器/语言设计者、系统与 ABI/FFI 工程师、基础设施开发者 |
+| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | 语言规范（`SPEC.md`）、已冻结的 Rust Stage-0 参考实现、纯 Fermix Stage-1 自举编译器与可审计 C23 种子、零 `raw(FFI)` RAII 标准库、`"FMX1"` 弹性 ABI 及 VS Code 语法扩展 | 编译器/语言设计者、ABI 与 FFI 工程师 |
+| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | 纯 Fermix 真实系统基建轮子库（校验和、密码学、压缩编解码、网络协议状态机、跨语言网关），按 `TOOLCHAIN.toml` 零 Rust 引导 `fermix1` 并经 C23 ASan/UBSan/TSan 端到端压测 | 系统工程师、协议/密码学开发者、狗粮压测共建者 |
 | **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | 组织中英文主页门面、组织级默认社区健康与治理规范、Discussions / Issues 实时动态自动同步控制面 | 维护者、社区治理与文档协作者 |
-
-> 随着真实业务轮子与周边工具逐步成熟，它们将从核心仓的压测示例孵化为 `fermix-lang` 组织下的独立仓库，既保持 `fermix-lang/fermix` 精干可控，又形成自循环验证的开源生态。
 
 ## 路线图
 
