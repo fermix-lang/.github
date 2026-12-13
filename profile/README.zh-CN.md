@@ -28,15 +28,15 @@ flowchart LR
 
 ## 核心仓库与架构
 
-借鉴 GNU 将编译器、用户态软件与操作系统内核严格解耦的架构哲学，我们按职责拆分为四个独立项目仓库，通过版本化的 `TOOLCHAIN.toml` 契约解耦集成、零跨仓胶水脚本：
+借鉴 GNU 将编译器、形式化证明、用户态软件与操作系统内核严格解耦的架构哲学，我们按职责拆分为四个独立核心业务仓库（`fermix` / `fermix-formal` / `fermix-wheels` / `fermix-os`），通过版本化的 `TOOLCHAIN.toml` 契约解耦集成、零跨仓胶水脚本，并由 `.github` 控制面统一承载组织治理与信号聚合：
 
-| 仓库 | 核心职责 | 适合哪类协作者 |
+| 仓库 | 定位与核心职责 | 适合哪类协作者 |
 | --- | --- | --- |
-| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | 语言规范（`SPEC.md`）、已冻结的 Rust Stage-0 参考实现、纯 Fermix Stage-1 自举编译器与可审计 C23 种子、零 `raw(FFI)` RAII 标准库、`"FMX1"` 弹性 ABI 及 VS Code 语法扩展 | 编译器/语言设计者、ABI 与 FFI 工程师 |
-| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | 类 GNU 用户态软件与系统基础库（校验和、密码学、压缩编解码、网络协议状态机、跨语言网关），按 `TOOLCHAIN.toml` 零 Rust 引导 `fermix1` 并经 C23 ASan/UBSan/TSan 端到端压测 | 系统工程师、协议/密码学开发者、狗粮压测共建者 |
-| **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** | 独立裸机 `x86_64` 操作系统内核仓库，使用纯 Fermix 从零手搓内核逻辑并在 QEMU 自动化引导回归测试 | 操作系统/内核开发者、裸机与底层系统工程师 |
-| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | Fermix 的 Lean 4 形式化元理论与内存安全证明（MVS、`sink` 所有权、BitVec64 区间域、能力与 `subscript`/`yield`） | 形式化方法与编程语言理论研究者 |
-| **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | 组织中英文主页门面、组织级默认社区健康与治理规范、Discussions / Issues 实时动态自动同步控制面 | 维护者、社区治理与文档协作者 |
+| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | **编译器与语言规范** — 语言规范（`SPEC.md`）、已冻结的 Rust Stage-0 参考实现、纯 Fermix Stage-1 自举编译器与可审计 C23 种子、零 `raw(FFI)` RAII 标准库、`"FMX1"` 弹性 ABI 及 VS Code 语法扩展 | 编译器/语言设计者、ABI 与 FFI 工程师 |
+| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | **形式化证明** — Fermix 的 Lean 4 形式化元理论与内存安全证明（MVS、`sink` 所有权、BitVec64 区间域、能力与 `subscript`/`yield`） | 形式化方法与编程语言理论研究者 |
+| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | **用户态系统轮子** — 类 GNU 用户态软件与系统基础库（校验和、密码学、压缩编解码、网络协议状态机、跨语言网关），按 `TOOLCHAIN.toml` 零 Rust 引导 `fermix1` 并经 C23 ASan/UBSan/TSan 端到端压测 | 系统工程师、协议/密码学开发者、狗粮压测共建者 |
+| **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** | **操作系统内核** — 独立裸机 `x86_64` 操作系统内核仓库，使用纯 Fermix 从零手搓内核逻辑并在 QEMU 自动化引导回归测试 | 操作系统/内核开发者、裸机与底层系统工程师 |
+| **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | **组织控制面** — 中英文组织主页门面、组织级默认社区健康与治理规范、可复用 `org-sync` 跨仓派发工作流及 Discussions / Issues 实时动态自动同步 | 维护者、社区治理与文档协作者 |
 
 ## 路线图
 
@@ -59,8 +59,12 @@ flowchart LR
 
 #### 开放中的工程与轮子压测悬赏（Issues）
 
-- [fermix#29 — chore(test): enforce contract test discipline, slim redundant Stage-1 tests, and wire 5 wheels into CI](https://github.com/fermix-lang/fermix/issues/29) · `wheel-testing`
-- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@interr](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
+- [fermix-wheels#2 — roadmap(wheels): build pure-Fermix UTF-8/JSON/crypto/SPSC/ELF64 wheels for compiler stress-testing and fermix…](https://github.com/fermix-lang/fermix-wheels/issues/2) · `help wanted`
+- [fermix-formal#1 — roadmap(proofs): extend Lean 4 metatheory for BitVec ops, multi-cap raw/MMIO, generics, resilient VWT, and em…](https://github.com/fermix-lang/fermix-formal/issues/1) · `help wanted`
+- [fermix#35 — spec(syntax): SPEC v0.2 grammar consistency fixes and syntax evolution roadmap](https://github.com/fermix-lang/fermix/issues/35) · `help wanted`
+- [fermix#34 — roadmap(safety): 严格内存安全编译器加固路线图（基于 fermix-formal Lean 4 形式化审计）](https://github.com/fermix-lang/fermix/issues/34) · `help wanted`
+- [fermix-os#2 — roadmap(kernel): language-isolated modular kernel milestones (M1–M3) after M0 QEMU boot](https://github.com/fermix-lang/fermix-os/issues/2) · `help wanted`
+- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@inter…](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
 - [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
 - [fermix#30 — feat(std): implement Stage-1 native generic containers (Vec\[T\], HashMap\[K, V\], RingBuf\[T\])](https://github.com/fermix-lang/fermix/issues/30) · `help wanted`
 

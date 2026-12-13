@@ -28,6 +28,7 @@ REQUIRED_FILES: tuple[str, ...] = (
     "scripts/verify_governance.py",
     ".github/workflows/ci.yml",
     ".github/workflows/org-sync.yml",
+    ".github/workflows/notify-org-sync.yml",
     ".github/dependabot.yml",
 )
 

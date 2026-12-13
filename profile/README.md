@@ -28,15 +28,15 @@ flowchart LR
 
 ## Repositories & Architecture
 
-Following a GNU-inspired separation of concerns, we isolate the compiler, userland software wheels, standalone OS kernel, and formal metatheory into focused repositories coupled exclusively through versioned contracts (`TOOLCHAIN.toml`):
+Following a GNU-inspired separation of concerns, we isolate the compiler, formal metatheory, userland software wheels, and standalone OS kernel into four core repositories (`fermix`, `fermix-formal`, `fermix-wheels`, `fermix-os`) coupled exclusively through versioned contracts (`TOOLCHAIN.toml`), coordinated by the `.github` control plane:
 
-| Repository | Focus | Best For |
+| Repository | Role & Focus | Best For |
 | --- | --- | --- |
-| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | Language spec (`SPEC.md`), frozen Rust Stage-0 reference, pure-Fermix Stage-1 self-hosted compiler + auditable C23 seed, RAII stdlib, `"FMX1"` resilient ABI, and VS Code syntax extension | Compiler engineers, language designers, ABI/FFI developers |
-| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | GNU-style userland & systems software wheels (checksums, crypto, codecs, wire protocols, resilient ABI gateways) verified end-to-end against pinned `fermix1` under C23 ASan/UBSan/TSan | Systems engineers, protocol & crypto developers, dogfooding contributors |
-| **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** | Standalone bare-metal `x86_64` operating system kernel written from scratch in Fermix and regression-tested under QEMU | OS / kernel developers, bare-metal & systems engineers |
-| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | Formal Lean 4 metatheory and memory-safety proofs (MVS, `sink` ownership, BitVec64 intervals, capabilities, `subscript`/`yield`) | Formal methods & PL theory researchers |
-| **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | Organization landing pages, org-wide community health defaults, and automated Discussions / Issues signal sync | Maintainers, community & governance contributors |
+| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | **Compiler & Spec** — Language spec (`SPEC.md`), frozen Rust Stage-0 reference, pure-Fermix Stage-1 self-hosted compiler + auditable C23 seed, RAII stdlib, `"FMX1"` resilient ABI, and VS Code syntax extension | Compiler engineers, language designers, ABI/FFI developers |
+| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | **Formal Proofs** — Mechanized Lean 4 metatheory and memory-safety proofs (MVS, `sink` ownership, BitVec64 intervals, capabilities, `subscript`/`yield`) | Formal methods & PL theory researchers |
+| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | **Userland Wheels** — GNU-style userland & systems software wheels (checksums, crypto, codecs, wire protocols, resilient ABI gateways) verified end-to-end against pinned `fermix1` under C23 ASan/UBSan/TSan | Systems engineers, protocol & crypto developers, dogfooding contributors |
+| **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** | **OS Kernel** — Standalone bare-metal `x86_64` operating system kernel written from scratch in Fermix and regression-tested under QEMU | OS / kernel developers, bare-metal & systems engineers |
+| **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | **Control Plane** — Bilingual org landing pages, org-wide community health defaults, reusable `org-sync` dispatch workflow, and automated Discussions / Issues signal sync | Maintainers, community & governance contributors |
 
 ## Roadmap
 
@@ -59,8 +59,12 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 
 #### Open Help-Wanted & Wheel-Testing Issues
 
-- [fermix#29 — chore(test): enforce contract test discipline, slim redundant Stage-1 tests, and wire 5 wheels into CI](https://github.com/fermix-lang/fermix/issues/29) · `wheel-testing`
-- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@interr](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
+- [fermix-wheels#2 — roadmap(wheels): build pure-Fermix UTF-8/JSON/crypto/SPSC/ELF64 wheels for compiler stress-testing and fermix…](https://github.com/fermix-lang/fermix-wheels/issues/2) · `help wanted`
+- [fermix-formal#1 — roadmap(proofs): extend Lean 4 metatheory for BitVec ops, multi-cap raw/MMIO, generics, resilient VWT, and em…](https://github.com/fermix-lang/fermix-formal/issues/1) · `help wanted`
+- [fermix#35 — spec(syntax): SPEC v0.2 grammar consistency fixes and syntax evolution roadmap](https://github.com/fermix-lang/fermix/issues/35) · `help wanted`
+- [fermix#34 — roadmap(safety): 严格内存安全编译器加固路线图（基于 fermix-formal Lean 4 形式化审计）](https://github.com/fermix-lang/fermix/issues/34) · `help wanted`
+- [fermix-os#2 — roadmap(kernel): language-isolated modular kernel milestones (M1–M3) after M0 QEMU boot](https://github.com/fermix-lang/fermix-os/issues/2) · `help wanted`
+- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@inter…](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
 - [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
 - [fermix#30 — feat(std): implement Stage-1 native generic containers (Vec\[T\], HashMap\[K, V\], RingBuf\[T\])](https://github.com/fermix-lang/fermix/issues/30) · `help wanted`
 

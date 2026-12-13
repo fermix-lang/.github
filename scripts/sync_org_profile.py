@@ -3,10 +3,11 @@
 
 Zero external runtime dependencies (Python 3.11+ standard library only).
 Discovers public non-archived repositories in `fermix-lang` (excluding `.github`),
-fetches open community Discussions from `fermix-lang/fermix` and open
-`help wanted` / `good first issue` / `wheel-testing` Issues across the org, and
-refreshes only the region between `<!-- AUTO:START -->` and `<!-- AUTO:END -->`
-in `profile/README.md` and `profile/README.zh-CN.md`.
+fetches open/pinned community Discussions and open `help wanted` / `wheel-testing` /
+`good first issue` Issues across all 4 core repositories (`fermix`, `fermix-formal`,
+`fermix-wheels`, `fermix-os`), and refreshes only the region between
+`<!-- AUTO:START -->` and `<!-- AUTO:END -->` in `profile/README.md` and
+`profile/README.zh-CN.md`.
 """
 
 from __future__ import annotations
@@ -29,9 +30,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 ORG = "fermix-lang"
 DISCUSSION_REPO = "fermix"
-DEFAULT_REPOS: tuple[str, ...] = ("fermix",)
+DEFAULT_REPOS: tuple[str, ...] = (
+    "fermix",
+    "fermix-formal",
+    "fermix-wheels",
+    "fermix-os",
+)
 LABELS: tuple[str, ...] = ("help wanted", "wheel-testing", "good first issue")
-MAX_ITEMS = 6
+MAX_ITEMS = 8
 MAX_DISCUSSIONS = 6
 MAX_TITLE_LENGTH = 110
 START_MARKER = "<!-- AUTO:START -->"
@@ -81,6 +87,30 @@ SAMPLE_ISSUES: tuple[OrgIssue, ...] = (
         labels=("help wanted", "wheel-testing"),
         updated_at="2026-12-10T00:00:00Z",
     ),
+    OrgIssue(
+        repo="fermix-formal",
+        number=1,
+        title="roadmap(proofs): extend Lean 4 metatheory for BitVec ops and multi-cap raw/MMIO",
+        html_url="https://github.com/fermix-lang/fermix-formal/issues/1",
+        labels=("help wanted",),
+        updated_at="2026-12-10T00:00:00Z",
+    ),
+    OrgIssue(
+        repo="fermix-wheels",
+        number=2,
+        title="roadmap(wheels): build pure-Fermix UTF-8/JSON/crypto/SPSC/ELF64 wheels",
+        html_url="https://github.com/fermix-lang/fermix-wheels/issues/2",
+        labels=("help wanted", "wheel-testing"),
+        updated_at="2026-12-10T00:00:00Z",
+    ),
+    OrgIssue(
+        repo="fermix-os",
+        number=2,
+        title="roadmap(kernel): language-isolated modular kernel milestones (M1-M3)",
+        html_url="https://github.com/fermix-lang/fermix-os/issues/2",
+        labels=("help wanted",),
+        updated_at="2026-12-10T00:00:00Z",
+    ),
 )
 
 SAMPLE_DISCUSSIONS: tuple[OrgDiscussion, ...] = (
@@ -98,6 +128,7 @@ SAMPLE_DISCUSSIONS: tuple[OrgDiscussion, ...] = (
 DISCUSSIONS_QUERY = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
+    hasDiscussionsEnabled
     discussions(first: 20, states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) {
       nodes {
         number
@@ -125,7 +156,12 @@ def log(message: str) -> None:
 def sanitize_title(text: str | None) -> str:
     collapsed = re.sub(r"\s+", " ", (text or "")).strip()
     escaped = collapsed.replace("[", r"\[").replace("]", r"\]")
-    return escaped[:MAX_TITLE_LENGTH]
+    if len(escaped) <= MAX_TITLE_LENGTH:
+        return escaped
+    truncated = escaped[: MAX_TITLE_LENGTH - 1].rstrip()
+    if truncated.endswith("\\"):
+        truncated = truncated[:-1].rstrip()
+    return f"{truncated}…"
 
 
 def parse_timestamp(raw: str) -> float:
@@ -175,19 +211,51 @@ def merge_issues(
         key=lambda item: (parse_timestamp(item.updated_at), item.repo, item.number),
         reverse=True,
     )
-    return ordered[:limit]
+    if limit <= 0 or len(ordered) <= limit:
+        return ordered[: max(limit, 0)]
+
+    # Guarantee at least one newest issue per represented repository before filling
+    # remaining slots globally, so high-activity repos cannot starve sibling repos.
+    selected: list[OrgIssue] = []
+    selected_keys: set[str] = set()
+    seen_repos: set[str] = set()
+    for item in ordered:
+        if item.repo not in seen_repos:
+            selected.append(item)
+            selected_keys.add(f"{item.repo}#{item.number}")
+            seen_repos.add(item.repo)
+            if len(selected) == limit:
+                break
+
+    if len(selected) < limit:
+        for item in ordered:
+            key = f"{item.repo}#{item.number}"
+            if key not in selected_keys:
+                selected.append(item)
+                selected_keys.add(key)
+                if len(selected) == limit:
+                    break
+
+    selected.sort(
+        key=lambda item: (parse_timestamp(item.updated_at), item.repo, item.number),
+        reverse=True,
+    )
+    return selected
 
 
 def select_discussions(
     discussions: Sequence[OrgDiscussion],
     limit: int = MAX_DISCUSSIONS,
 ) -> list[OrgDiscussion]:
-    by_number: dict[int, OrgDiscussion] = {d.number: d for d in discussions}
+    by_key: dict[tuple[str, int], OrgDiscussion] = {
+        (d.repo, d.number): d for d in discussions
+    }
     ordered = sorted(
-        by_number.values(),
+        by_key.values(),
         key=lambda item: (
             1 if item.pinned else 0,
             parse_timestamp(item.updated_at),
+            item.repo,
             -item.number,
         ),
         reverse=True,
@@ -362,7 +430,7 @@ def discover_org_repos(offline: bool) -> list[str]:
 def fetch_issues(offline: bool, repos: Sequence[str]) -> list[OrgIssue]:
     if offline:
         log("offline mode: using deterministic sample issues")
-        return list(SAMPLE_ISSUES)
+        return merge_issues([SAMPLE_ISSUES])
 
     groups: list[list[OrgIssue]] = []
     for repo in repos:
@@ -406,60 +474,67 @@ def fetch_issues(offline: bool, repos: Sequence[str]) -> list[OrgIssue]:
     return merge_issues(groups)
 
 
-def fetch_discussions(offline: bool) -> list[OrgDiscussion]:
+def fetch_discussions(
+    offline: bool,
+    repos: Sequence[str] = (DISCUSSION_REPO,),
+) -> list[OrgDiscussion]:
     if offline:
         log("offline mode: using deterministic sample discussions")
         return select_discussions(SAMPLE_DISCUSSIONS)
 
-    payload = github_graphql(DISCUSSIONS_QUERY, {"owner": ORG, "name": DISCUSSION_REPO})
-    errors = payload.get("errors")
-    if isinstance(errors, list) and errors:
-        messages = "; ".join(str(err.get("message", "unknown error")) for err in errors)
-        raise RuntimeError(f"GraphQL discussions query failed: {messages}")
-
-    repo_data = (payload.get("data") or {}).get("repository") or {}
-    pinned_nodes = (repo_data.get("pinnedDiscussions") or {}).get("nodes") or []
-    pinned_numbers: set[int] = {
-        int(node["discussion"]["number"])
-        for node in pinned_nodes
-        if isinstance(node, dict)
-        and isinstance(node.get("discussion"), dict)
-        and isinstance(node["discussion"].get("number"), int)
-    }
-
-    discussion_nodes = (repo_data.get("discussions") or {}).get("nodes") or []
     open_discussions: list[OrgDiscussion] = []
-    for node in discussion_nodes:
-        if not isinstance(node, dict) or node.get("closed"):
+    for repo in repos:
+        payload = github_graphql(DISCUSSIONS_QUERY, {"owner": ORG, "name": repo})
+        errors = payload.get("errors")
+        if isinstance(errors, list) and errors:
+            messages = "; ".join(str(err.get("message", "unknown error")) for err in errors)
+            raise RuntimeError(f"GraphQL discussions query failed for {repo}: {messages}")
+
+        repo_data = (payload.get("data") or {}).get("repository") or {}
+        if not repo_data.get("hasDiscussionsEnabled", False):
             continue
-        category_obj = node.get("category")
-        category_name = (
-            str(category_obj["name"])
-            if isinstance(category_obj, dict) and isinstance(category_obj.get("name"), str)
-            else ""
-        )
-        num = int(node["number"])
-        open_discussions.append(
-            OrgDiscussion(
-                repo=DISCUSSION_REPO,
-                number=num,
-                title=str(node["title"]),
-                url=str(node["url"]),
-                category=category_name,
-                updated_at=str(node["updatedAt"]),
-                pinned=num in pinned_numbers,
+
+        pinned_nodes = (repo_data.get("pinnedDiscussions") or {}).get("nodes") or []
+        pinned_numbers: set[int] = {
+            int(node["discussion"]["number"])
+            for node in pinned_nodes
+            if isinstance(node, dict)
+            and isinstance(node.get("discussion"), dict)
+            and isinstance(node["discussion"].get("number"), int)
+        }
+
+        discussion_nodes = (repo_data.get("discussions") or {}).get("nodes") or []
+        for node in discussion_nodes:
+            if not isinstance(node, dict) or node.get("closed"):
+                continue
+            category_obj = node.get("category")
+            category_name = (
+                str(category_obj["name"])
+                if isinstance(category_obj, dict) and isinstance(category_obj.get("name"), str)
+                else ""
             )
-        )
+            num = int(node["number"])
+            open_discussions.append(
+                OrgDiscussion(
+                    repo=repo,
+                    number=num,
+                    title=str(node["title"]),
+                    url=str(node["url"]),
+                    category=category_name,
+                    updated_at=str(node["updatedAt"]),
+                    pinned=num in pinned_numbers,
+                )
+            )
     return select_discussions(open_discussions)
 
 
 def sync_profile(root: Path, dry_run: bool, offline: bool) -> None:
     repos = discover_org_repos(offline=offline)
     issues = fetch_issues(offline=offline, repos=repos)
-    discussions = fetch_discussions(offline=offline)
+    discussions = fetch_discussions(offline=offline, repos=repos)
     log(
-        f"scanned {len(repos)} repo(s): fetched {len(discussions)} open discussion(s) "
-        f"and {len(issues)} open issue(s)"
+        f"scanned {len(repos)} repo(s) ({', '.join(repos)}): fetched {len(discussions)} "
+        f"open discussion(s) and {len(issues)} open issue(s)"
     )
 
     for target in TARGETS:
