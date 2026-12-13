@@ -1,0 +1,235 @@
+"""Unit tests for org-wide governance & automation scripts and reusable workflows."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import pr_refresh_policy as refresh  # noqa: E402
+import sync_issue_checklist as checklist  # noqa: E402
+import verify_docs as docs  # noqa: E402
+
+
+class SyncIssueChecklistTests(unittest.TestCase):
+    def test_extract_fallback_issue_numbers_handles_refs_and_parens(self) -> None:
+        msg = "feat(parser): add attributes\n\nRefs: #35\nPart of #42\nAlso (#35) and (#99)"
+        self.assertEqual(checklist.extract_fallback_issue_numbers(msg), [35, 42, 99])
+
+    def test_parse_directives_supports_explicit_multi_issue_and_fallback(self) -> None:
+        commits = [
+            {
+                "id": "abcdef1234567890",
+                "message": (
+                    "feat: finish E1-bis\n\n"
+                    "Refs: #35\n"
+                    "Check: #35 @volatile_read, @volatile_write; #40: abi_check\n"
+                    "Done: E1-bis\n"
+                ),
+            }
+        ]
+        directives = checklist.parse_commit_check_directives(commits)
+        self.assertEqual(
+            [(d.issue_number, d.keyword, d.short_sha) for d in directives],
+            [
+                (35, "@volatile_read", "abcdef1"),
+                (35, "@volatile_write", "abcdef1"),
+                (40, "abi_check", "abcdef1"),
+                (35, "E1-bis", "abcdef1"),
+            ],
+        )
+
+    def test_collect_event_commits_supports_pull_request_payload(self) -> None:
+        payload = {
+            "pull_request": {
+                "title": "feat: add volatile intrinsics (#35)",
+                "body": "Check: @volatile_read",
+                "merge_commit_sha": "1234567890abcdef",
+            }
+        }
+        commits = checklist.collect_event_commits(payload)
+        self.assertEqual(len(commits), 1)
+        self.assertEqual(commits[0]["sha"], "1234567890abcdef")
+        directives = checklist.parse_commit_check_directives(commits)
+        self.assertEqual(len(directives), 1)
+        self.assertEqual(directives[0].issue_number, 35)
+        self.assertEqual(directives[0].keyword, "@volatile_read")
+
+    def test_apply_checklist_matches_prefers_backticks_skips_fences_and_is_idempotent(
+        self,
+    ) -> None:
+        body = (
+            "## Tasks\n"
+            "- [ ] Implement parser for `@volatile_read`\n"
+            "- [ ] Mention volatile_read in docs\n"
+            "```md\n"
+            "- [ ] `fenced_item` should not be ticked\n"
+            "```\n"
+            "- [x] Already done `existing_item`\n"
+        )
+        res = checklist.apply_checklist_matches(
+            body,
+            [
+                ("@volatile_read", "f1bb919"),
+                ("fenced_item", "f1bb919"),
+                ("existing_item", "f1bb919"),
+            ],
+        )
+        self.assertEqual(len(res.matched), 1)
+        self.assertEqual(res.matched[0].keyword, "@volatile_read")
+        self.assertIn("- [x] Implement parser for `@volatile_read` `(f1bb919)`", res.updated_body)
+        self.assertIn("- [ ] Mention volatile_read in docs", res.updated_body)
+        self.assertIn("- [ ] `fenced_item` should not be ticked", res.updated_body)
+
+        # Running a second time is idempotent
+        second = checklist.apply_checklist_matches(
+            res.updated_body,
+            [("@volatile_read", "f1bb919")],
+        )
+        self.assertEqual(second.matched, ())
+        self.assertEqual(second.updated_body, res.updated_body)
+
+    def test_sync_issue_checklists_patches_issue_and_skips_pr(self) -> None:
+        patched: list[tuple[str, str]] = []
+
+        def fake_fetch(
+            url: str,
+            method: str,
+            headers: dict[str, str],
+            body: str | None = None,
+        ) -> checklist.HttpResponse:
+            if method == "GET" and url.endswith("/issues/35"):
+                return checklist.HttpResponse(
+                    status=200,
+                    body=json.dumps({"number": 35, "body": "- [ ] Add `S5` precedence"}),
+                )
+            if method == "GET" and url.endswith("/issues/36"):
+                return checklist.HttpResponse(
+                    status=200,
+                    body=json.dumps({"number": 36, "body": "- [ ] PR item", "pull_request": {}}),
+                )
+            if method == "PATCH":
+                patched.append((url, body or ""))
+                return checklist.HttpResponse(status=200, body="{}")
+            return checklist.HttpResponse(status=404, body="{}")
+
+        payload = {
+            "commits": [
+                {
+                    "id": "4934c72000000000",
+                    "message": "fix(parser): S5\n\nCheck: #35 S5; #36 PR item",
+                }
+            ]
+        }
+        updated = checklist.sync_issue_checklists(
+            event_payload=payload,
+            repository="fermix-lang/fermix",
+            token="test-token",
+            fetcher=fake_fetch,
+        )
+        self.assertEqual(updated, [(35, 1)])
+        self.assertEqual(len(patched), 1)
+        self.assertIn("- [x] Add `S5` precedence `(4934c72)`", patched[0][1])
+
+
+class PrRefreshPolicyTests(unittest.TestCase):
+    def test_classify_gate_files_maps_scopes(self) -> None:
+        result = refresh.classify_gate_files(
+            ["README.md", ".github/workflows/ci.yml", "scripts/verify_docs.py"]
+        )
+        self.assertEqual(result.scopes, ("all", "docs"))
+        self.assertEqual(result.gate_files, (".github/workflows/ci.yml", "scripts/verify_docs.py"))
+
+    def test_evaluate_pr_refresh_skips_fork_draft_conflict_and_unaffected(self) -> None:
+        fork = refresh.evaluate_pr_refresh(
+            [".github/workflows/ci.yml"],
+            ["src/main.fmx"],
+            is_cross_repository=True,
+        )
+        self.assertFalse(fork.should_refresh)
+        self.assertEqual(fork.reason, "fork-pr")
+
+        draft = refresh.evaluate_pr_refresh(
+            [".github/workflows/ci.yml"],
+            ["src/main.fmx"],
+            is_draft=True,
+        )
+        self.assertFalse(draft.should_refresh)
+        self.assertEqual(draft.reason, "draft-pr")
+
+        conflict = refresh.evaluate_pr_refresh(
+            [".github/workflows/ci.yml"],
+            ["src/main.fmx"],
+            mergeable="CONFLICTING",
+        )
+        self.assertFalse(conflict.should_refresh)
+        self.assertEqual(conflict.reason, "merge-conflict")
+
+        unaffected = refresh.evaluate_pr_refresh(
+            ["pyproject.toml"],
+            ["README.md"],
+        )
+        self.assertFalse(unaffected.should_refresh)
+        self.assertEqual(unaffected.reason, "unaffected-scope")
+
+    def test_evaluate_pr_refresh_triggers_when_scope_intersects(self) -> None:
+        decision = refresh.evaluate_pr_refresh(
+            [".github/workflows/ci.yml"],
+            ["scripts/sync_org_profile.py"],
+        )
+        self.assertTrue(decision.should_refresh)
+        self.assertEqual(decision.reason, "gate-impacted")
+        self.assertEqual(decision.matched_scopes, ("all",))
+
+
+class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
+    def test_verify_docs_passes_on_workspace(self) -> None:
+        self.assertEqual(docs.check_markdown_hygiene(ROOT), [])
+        self.assertEqual(docs.check_profile_parity(ROOT), [])
+        self.assertEqual(docs.check_workflow_checkout_hygiene(ROOT), [])
+
+    def test_markdown_hygiene_catches_broken_link_and_placeholder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bad.md").write_text(
+                "# Title\n\nSee [missing](does-not-exist.md) and [TBD].\n",
+                encoding="utf-8",
+            )
+            errors = docs.check_markdown_hygiene(root)
+            self.assertTrue(any("broken relative link" in e for e in errors))
+            self.assertTrue(any("placeholder" in e for e in errors))
+
+    def test_reusable_workflows_and_actionlint_contracts(self) -> None:
+        action = (ROOT / ".github" / "actions" / "actionlint" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("rhysd/actionlint:1.7.7@sha256:", action)
+
+        sync_wf = (ROOT / ".github" / "workflows" / "sync-issue-checklist.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("workflow_call:", sync_wf)
+        self.assertIn("issues: write", sync_wf)
+        self.assertIn("scripts/sync_issue_checklist.py", sync_wf)
+
+        pr_gov = (ROOT / ".github" / "workflows" / "pr-governance.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("workflow_call:", pr_gov)
+        self.assertIn("verify_governance.py --pr-only", pr_gov)
+
+        refresh_wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("workflow_call:", refresh_wf)
+        self.assertIn("scripts/pr_refresh_policy.py", refresh_wf)
+        self.assertIn("<!-- gate-refresh:", refresh_wf)
+
+
+if __name__ == "__main__":
+    unittest.main()

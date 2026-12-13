@@ -1,0 +1,37 @@
+name: Reusable · Sync Issue Checklist
+
+on:
+  workflow_call:
+    inputs:
+      control_plane_ref:
+        description: Git ref or 40-char SHA of fermix-lang/.github to load sync_issue_checklist.py from
+        required: false
+        type: string
+        default: main
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync:
+    name: Tick Issue Checklists from Commit/PR Directives
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout checklist sync script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: fermix-lang/.github
+          ref: ${{ inputs.control_plane_ref }}
+          sparse-checkout: scripts/sync_issue_checklist.py
+          persist-credentials: false
+
+      - name: Sync Issue checkboxes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/sync_issue_checklist.py

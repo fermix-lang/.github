@@ -1,6 +1,6 @@
 # fermix-lang / `.github`
 
-Organization control plane for **[fermix-lang](https://github.com/fermix-lang)** — bilingual organization landing pages, org-wide community health defaults, and live-signal profile sync automation.
+Organization control plane for **[fermix-lang](https://github.com/fermix-lang)** — bilingual organization landing pages, org-wide community health defaults, reusable governance workflows, and live-signal profile sync automation.
 
 ## Contents
 
@@ -9,16 +9,23 @@ Organization control plane for **[fermix-lang](https://github.com/fermix-lang)**
 | [`profile/README.md`](profile/README.md) · [`profile/README.zh-CN.md`](profile/README.zh-CN.md) | Bilingual organization landing page with synced Discussions & Help-Wanted Issue signals across all 4 core repositories |
 | [`GOVERNANCE.md`](GOVERNANCE.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SECURITY.md`](SECURITY.md) · [`SUPPORT.md`](SUPPORT.md) | Organization-wide community health and governance defaults inherited across `fermix-lang` repositories |
 | [`FUNDING.yml`](FUNDING.yml) · [`PULL_REQUEST_TEMPLATE.md`](PULL_REQUEST_TEMPLATE.md) | Org-wide sponsorship links and bilingual PR template defaults (plain `## 简体中文` heading before `## Summary`) |
-| [`scripts/sync_org_profile.py`](scripts/sync_org_profile.py) · [`scripts/verify_governance.py`](scripts/verify_governance.py) | Zero-runtime-dependency Python 3 profile sync engine and repository governance gate |
-| [`.github/workflows/`](.github/workflows/) | SHA-pinned CI verification (`ci.yml`), profile signal refresh (`org-sync.yml`), and reusable cross-repo dispatch trigger (`notify-org-sync.yml`) |
+| [`scripts/sync_org_profile.py`](scripts/sync_org_profile.py) · [`scripts/verify_governance.py`](scripts/verify_governance.py) · [`scripts/verify_docs.py`](scripts/verify_docs.py) | Zero-runtime-dependency Python 3 profile sync engine, repository/PR governance gate, and Markdown/workflow hygiene gate |
+| [`scripts/sync_issue_checklist.py`](scripts/sync_issue_checklist.py) · [`scripts/pr_refresh_policy.py`](scripts/pr_refresh_policy.py) | Zero-runtime-dependency Issue checklist auto-tick engine (`Check:`/`Done:`) and scoped PR refresh policy |
+| [`.github/actions/actionlint/action.yml`](.github/actions/actionlint/action.yml) | Digest-pinned shared `actionlint` composite action |
+| [`.github/workflows/`](.github/workflows/) | SHA-pinned CI (`ci.yml`), profile sync (`org-sync.yml`), and reusable workflows (`notify-org-sync.yml`, `pr-governance.yml`, `sync-issue-checklist.yml`, `ci-refresh-open-prs.yml`) |
 
-## Near-Real-Time Org-Sync Dispatch
+## Reusable Org Workflows
 
-In addition to the daily `org-sync.yml` cron schedule, business repositories (`fermix`, `fermix-formal`, `fermix-wheels`, `fermix-os`) can trigger near-real-time profile updates by calling the reusable workflow [`.github/workflows/notify-org-sync.yml`](.github/workflows/notify-org-sync.yml).
+Business repositories (`fermix`, `fermix-formal`, `fermix-wheels`, `fermix-os`) can adopt org-wide governance and automation by pinning any reusable workflow to a **40-character commit SHA** of `fermix-lang/.github`:
 
-### Caller Workflow Example
+- **PR Governance & Actionlint** ([`.github/workflows/pr-governance.yml`](.github/workflows/pr-governance.yml)): Validates Conventional Commit PR titles, bilingual PR bodies (`## 简体中文` before `## Summary`, `## Verification`), and digest-pinned `actionlint` across caller workflows.
+- **Auto-Tick Issue Checklists** ([`.github/workflows/sync-issue-checklist.yml`](.github/workflows/sync-issue-checklist.yml)): Parses `Check:` / `Done:` / `Checklist:` directives in pushed commits or merged PR bodies (with `Refs: #N` / `(#N)` fallback) and idempotently ticks matching `- [ ]` checkboxes on the referenced Issue.
+- **Auto-Refresh Stale Open PRs** ([`.github/workflows/ci-refresh-open-prs.yml`](.github/workflows/ci-refresh-open-prs.yml)): When CI or governance gates change on `main`, evaluates open same-repo PRs via `scripts/pr_refresh_policy.py` and either updates affected branches (when `ci_bot_token` is supplied) or dispatches CI with a deduplicated HTML-marker reminder comment.
+- **Near-Real-Time Org-Sync Dispatch** ([`.github/workflows/notify-org-sync.yml`](.github/workflows/notify-org-sync.yml)): Triggers `org-sync.yml` via `repository_dispatch` on issue/discussion updates.
 
-Pin the reusable workflow to a **40-character commit SHA** of `fermix-lang/.github` and keep caller permissions strictly at `contents: read`:
+### Caller Example (Org-Sync Dispatch)
+
+Keep caller permissions minimal and pin every `uses:` reference to a 40-character commit SHA:
 
 ```yaml
 name: Notify Org Profile Sync
@@ -41,16 +48,17 @@ jobs:
 
 ### Token & Security Redlines
 
-- **Least-privilege token**: Provision `ORG_SYNC_DISPATCH_TOKEN` as a fine-grained PAT (or GitHub App installation token) scoped **exclusively** to `fermix-lang/.github` with only **Contents: Read and write** permission (required by GitHub's `POST /repos/fermix-lang/.github/dispatches` endpoint).
-- **Zero third-party actions & no shell injection**: `notify-org-sync.yml` runs with `permissions: contents: read`, checks `github.repository_owner == 'fermix-lang'`, passes all event fields through `env:` into `jq`, and sends the Authorization header over `curl -K -` stdin.
-- **Graceful fallback**: If `org_sync_dispatch_token` is unset in a repository, the reusable workflow emits a notice and exits cleanly while the daily `org-sync.yml` cron schedule remains active.
+- **Least-privilege tokens**: Provision `ORG_SYNC_DISPATCH_TOKEN` as a fine-grained PAT (or GitHub App installation token) scoped exclusively to `fermix-lang/.github` with **Contents: Read and write**.
+- **Zero third-party unpinned actions**: All workflows pin actions to full 40-char commit SHAs, declare explicit top-level `permissions:`, pass event fields through `env:`, and set `persist-credentials: false` on read-only checkouts.
+- **Graceful fallback**: Optional secrets (`org_sync_dispatch_token`, `ci_bot_token`) degrade cleanly when unset.
 
 ## Local Verification
 
 ```bash
-uv run --with ruff --with mypy ruff check scripts tests
-uv run --with ruff --with mypy mypy scripts tests
+uv run --with ruff ruff check scripts tests
+uv run --with mypy mypy scripts tests
 python3 scripts/verify_governance.py
+python3 scripts/verify_docs.py
 python3 -m unittest discover -s tests -v
 python3 scripts/sync_org_profile.py --offline --dry-run
 ```

@@ -1,0 +1,27 @@
+name: Actionlint
+description: Validate GitHub Actions workflows with a digest-pinned actionlint container image.
+
+inputs:
+  args:
+    description: Optional extra arguments passed to actionlint (whitespace-separated)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Run actionlint
+      shell: bash
+      env:
+        ACTIONLINT_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        extra_args=()
+        if [ -n "${ACTIONLINT_ARGS}" ]; then
+          read -r -a extra_args <<< "${ACTIONLINT_ARGS}"
+        fi
+        docker run --rm \
+          -v "${GITHUB_WORKSPACE}:/repo:ro" \
+          -w /repo \
+          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
+          -color "${extra_args[@]}"

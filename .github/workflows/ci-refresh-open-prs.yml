@@ -1,0 +1,142 @@
+name: Reusable · Refresh Stale Open PRs
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        description: Base branch to compare open PRs against
+        required: false
+        type: string
+        default: main
+      ci_workflow:
+        description: Workflow filename to dispatch when ci_bot_token is not configured
+        required: false
+        type: string
+        default: ci.yml
+      control_plane_ref:
+        description: Git ref or 40-char SHA of fermix-lang/.github to load pr_refresh_policy.py from
+        required: false
+        type: string
+        default: main
+    secrets:
+      ci_bot_token:
+        description: Optional fine-grained token to auto-update PR branches via GitHub API
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: write
+
+jobs:
+  refresh-open-prs:
+    name: Refresh Open PRs Affected by Base Gate Updates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout refresh policy script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: fermix-lang/.github
+          ref: ${{ inputs.control_plane_ref }}
+          path: .fermix-control-plane
+          sparse-checkout: scripts/pr_refresh_policy.py
+          persist-credentials: false
+
+      - name: Evaluate and refresh stale open PRs
+        env:
+          GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
+          USING_BOT_TOKEN: ${{ secrets.ci_bot_token != '' }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          CI_WORKFLOW: ${{ inputs.ci_workflow }}
+          TARGET_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          prs_json=$(gh pr list \
+            --repo "$REPO" \
+            --state open \
+            --base "$BASE_BRANCH" \
+            --limit 100 \
+            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable)
+
+          mapfile -t open_prs < <(printf '%s' "$prs_json" | python3 -c '
+          import json, sys
+          for pr in json.load(sys.stdin):
+              if pr.get("isCrossRepository"):
+                  continue
+              row = [
+                  str(pr["number"]),
+                  str(pr["headRefName"]),
+                  str(pr["headRefOid"]),
+                  "true" if pr.get("isDraft") else "false",
+                  str(pr.get("mergeable") or "UNKNOWN"),
+              ]
+              print("\t".join(row))
+          ')
+
+          if [ "${#open_prs[@]}" -eq 0 ]; then
+            echo "No same-repo open PRs targeting ${BASE_BRANCH}."
+            exit 0
+          fi
+
+          short_sha="${TARGET_SHA:0:7}"
+          marker="<!-- gate-refresh:${short_sha} -->"
+
+          for row in "${open_prs[@]}"; do
+            IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable <<< "$row"
+            git fetch --no-tags origin "+refs/heads/${head_ref}:refs/remotes/origin/${head_ref}" >/dev/null 2>&1 || true
+
+            if git merge-base --is-ancestor "$TARGET_SHA" "$head_oid" 2>/dev/null; then
+              echo "PR #${pr_num} (${head_ref}) already includes ${short_sha}; skipping."
+              continue
+            fi
+
+            decision_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+              --should-refresh \
+              --gate-base "$BEFORE_SHA" \
+              --gate-head "$TARGET_SHA" \
+              --base-ref "$TARGET_SHA" \
+              --pr-head "$head_oid" \
+              --draft "$is_draft" \
+              --mergeable "$mergeable")
+
+            should_refresh=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print("true" if json.load(sys.stdin)["should_refresh"] else "false")')
+            reason=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["reason"])')
+
+            if [ "$should_refresh" != "true" ]; then
+              echo "PR #${pr_num} (${head_ref}) skipped (${reason})."
+              continue
+            fi
+
+            if [ "$USING_BOT_TOKEN" = "true" ]; then
+              echo "Updating PR #${pr_num} (${head_ref}) branch with ${BASE_BRANCH}..."
+              gh api -X PUT "repos/${REPO}/pulls/${pr_num}/update-branch" \
+                -f expected_head_sha="$head_oid" >/dev/null || true
+              continue
+            fi
+
+            echo "Dispatching ${CI_WORKFLOW} for PR #${pr_num} (${head_ref}) and posting reminder..."
+            gh workflow run "$CI_WORKFLOW" --repo "$REPO" --ref "$head_ref" >/dev/null 2>&1 || true
+
+            existing=$(gh api "repos/${REPO}/issues/${pr_num}/comments" --jq '.[].body' 2>/dev/null || true)
+            if printf '%s' "$existing" | grep -Fq "$marker"; then
+              echo "PR #${pr_num} already has reminder for ${short_sha}; skipping comment."
+              continue
+            fi
+
+            comment_body="${marker}
+          CI or governance gates on \`${BASE_BRANCH}\` were updated in \`${short_sha}\`. Please merge or rebase \`${BASE_BRANCH}\` into \`${head_ref}\` so checks run against the latest gates."
+            gh pr comment "$pr_num" --repo "$REPO" --body "$comment_body" >/dev/null || true
+          done
