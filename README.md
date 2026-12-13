@@ -25,7 +25,8 @@ python3 scripts/sync_org_profile.py --offline --dry-run
 ## Repositories
 
 - **[fermix-lang Organization](https://github.com/fermix-lang)** — Organization overview
-- **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** — Fermix language specification, self-hosted Stage-1 compiler, zero-Rust C23 seed, stdlib, resilient ABI, and adversarial showcase wheels
+- **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** — Fermix language specification, self-hosted Stage-1 compiler, zero-Rust C23 seed, stdlib, and resilient ABI
+- **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** — Real-world pure-Fermix systems infrastructure wheels decoupled via `TOOLCHAIN.toml`
 
 ## License
 

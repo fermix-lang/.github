@@ -15,20 +15,21 @@ Whenever building a real wheel exposes a frontend, interval-proof, codegen, or F
 ```mermaid
 flowchart LR
   C["fermix-lang/fermix<br/>Stage-1 Self-Hosted Compiler · Spec · ABI"]
-  G["Dual-Host Mechanical Gate<br/>ISO C23 (ASan / UBSan / TSan) &amp; Zero-Unsafe Rust"]
-  W["Real-World Systems Wheels<br/>Crypto · Codecs · Wire Protocols · Gateways"]
-  C --> G --> W
+  T["TOOLCHAIN.toml Contract<br/>Pinned 40-char SHA · Zero-Rust ISO C23 Seed"]
+  W["fermix-lang/fermix-wheels<br/>Pure-Fermix Systems Wheels (ASan / UBSan / TSan)"]
+  C --> T --> W
   W -- "Exposes Gaps &amp; Minimal Repros" --> C
 ```
 
 ## Repositories & Architecture
 
+We separate the core compiler from real-world systems wheels behind a versioned `TOOLCHAIN.toml` contract so every wheel acts as an external consumer and zero cross-repo glue code is needed:
+
 | Repository | Focus | Best For |
 | --- | --- | --- |
-| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | Language spec (`SPEC.md`), frozen Rust Stage-0 reference, pure-Fermix Stage-1 self-hosted compiler + auditable C23 seed, RAII stdlib, `"FMX1"` resilient ABI, VS Code syntax extension, and adversarial showcase wheels (`fmx_sha256`, `fmx_lz4`, `fmx_resp`, `fmx_http1`, `fmx_varint_ring`, `resilient_abi_upgrade`) | Compiler engineers, language designers, ABI/FFI & systems developers |
+| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | Language spec (`SPEC.md`), frozen Rust Stage-0 reference, pure-Fermix Stage-1 self-hosted compiler + auditable C23 seed, RAII stdlib, `"FMX1"` resilient ABI, and VS Code syntax extension | Compiler engineers, language designers, ABI/FFI developers |
+| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | Pure-Fermix real-world systems infrastructure wheels (checksums, crypto, codecs, wire protocols, resilient ABI gateways) verified end-to-end against pinned `fermix1` under C23 ASan/UBSan/TSan | Systems engineers, protocol & crypto developers, dogfooding contributors |
 | **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | Organization landing pages, org-wide community health defaults, and automated Discussions / Issues signal sync | Maintainers, community & governance contributors |
-
-> As real-world wheels and tooling mature beyond in-tree compiler stress tests, they graduate into dedicated repositories under `fermix-lang` while keeping `fermix-lang/fermix` focused and fast.
 
 ## Roadmap
 
