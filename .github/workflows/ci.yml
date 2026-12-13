@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Lint, Typecheck, Governance & Unit Tests
+    name: Lint, Typecheck, Governance, Docs & Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -25,6 +25,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Actionlint workflows
+        uses: ./.github/actions/actionlint
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -46,6 +49,9 @@ jobs:
           else
             python3 scripts/verify_governance.py
           fi
+
+      - name: Docs & workflow hygiene gate
+        run: python3 scripts/verify_docs.py
 
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v

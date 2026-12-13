@@ -25,10 +25,17 @@ REQUIRED_FILES: tuple[str, ...] = (
     "profile/README.md",
     "profile/README.zh-CN.md",
     "scripts/sync_org_profile.py",
+    "scripts/sync_issue_checklist.py",
+    "scripts/pr_refresh_policy.py",
+    "scripts/verify_docs.py",
     "scripts/verify_governance.py",
+    ".github/actions/actionlint/action.yml",
     ".github/workflows/ci.yml",
+    ".github/workflows/ci-refresh-open-prs.yml",
     ".github/workflows/org-sync.yml",
     ".github/workflows/notify-org-sync.yml",
+    ".github/workflows/pr-governance.yml",
+    ".github/workflows/sync-issue-checklist.yml",
     ".github/dependabot.yml",
 )
 
@@ -149,12 +156,16 @@ def check_pr_metadata(pr_title: str, pr_body: str, pr_author: str = "") -> list[
 
 
 def main() -> int:
+    pr_only = "--pr-only" in sys.argv[1:]
+    check_pr = "--check-pr" in sys.argv[1:] or pr_only
+
     all_errors: list[str] = []
-    all_errors.extend(check_required_and_forbidden_files())
-    all_errors.extend(check_profile_markers())
-    all_errors.extend(check_actions_sha_pinning())
-    all_errors.extend(check_brand_hygiene())
-    if "--check-pr" in sys.argv[1:]:
+    if not pr_only:
+        all_errors.extend(check_required_and_forbidden_files())
+        all_errors.extend(check_profile_markers())
+        all_errors.extend(check_actions_sha_pinning())
+        all_errors.extend(check_brand_hygiene())
+    if check_pr:
         all_errors.extend(
             check_pr_metadata(
                 pr_title=os.environ.get("PR_TITLE", ""),
@@ -169,10 +180,13 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    print(
-        "Governance check PASSED: dual licenses, bilingual org profiles, AUTO markers, "
-        "SHA-pinned Actions, and clean fermix-lang branding."
-    )
+    if pr_only:
+        print("PR governance check PASSED.")
+    else:
+        print(
+            "Governance check PASSED: dual licenses, bilingual org profiles, AUTO markers, "
+            "SHA-pinned Actions, and clean fermix-lang branding."
+        )
     return 0
 
 
