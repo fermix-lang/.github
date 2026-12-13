@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Sync GitHub Issue checkboxes from Commit/PR Check:/Done:/Checklist: directives.
 
-Zero runtime dependencies (Python 3.11+ standard library only).
+Supports both post-merge live syncing and pre-merge ``--dry-run --strict`` PR
+validation. Zero runtime dependencies (Python 3.11+ standard library only).
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -64,6 +66,7 @@ class UnmatchedItem:
 class ApplyResult:
     updated_body: str
     matched: tuple[MatchedItem, ...]
+    already_checked: tuple[MatchedItem, ...]
     unmatched: tuple[UnmatchedItem, ...]
 
 
@@ -149,7 +152,7 @@ def parse_commit_check_directives(commits: list[dict[str, Any]]) -> list[CheckDi
 
 
 def collect_event_commits(event_payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Collect message sources from push or merged pull_request event payloads."""
+    """Collect message sources from push or pull_request event payloads."""
     commits = event_payload.get("commits")
     if isinstance(commits, list) and commits:
         return [c for c in commits if isinstance(c, dict)]
@@ -181,12 +184,14 @@ def apply_checklist_matches(
     """Tick matching unchecked Markdown checklist items line by line.
 
     Prioritizes exact backticked span matches over case-insensitive substring matches,
-    skips fenced code blocks, and stays idempotent on already-checked ``[x]`` items.
+    skips fenced code blocks, and distinguishes already-checked ``[x]`` items from
+    truly unmatched keywords.
     """
     eol = "\r\n" if "\r\n" in issue_body else "\n"
     lines = issue_body.splitlines()
 
     candidates: list[ChecklistItem] = []
+    checked_items: list[ChecklistItem] = []
     all_items: list[ChecklistItem] = []
     in_code_fence = False
 
@@ -215,11 +220,14 @@ def apply_checklist_matches(
             backtick_tokens=backtick_tokens,
         )
         all_items.append(entry)
-        if not checked:
+        if checked:
+            checked_items.append(entry)
+        else:
             candidates.append(entry)
 
     assigned: dict[int, str] = {}
     matched: list[MatchedItem] = []
+    already_checked: list[MatchedItem] = []
     unmatched: list[UnmatchedItem] = []
 
     for raw_keyword, raw_sha in items:
@@ -245,14 +253,35 @@ def apply_checklist_matches(
                     target = candidate
                     break
 
-        if target is None:
-            unmatched.append(UnmatchedItem(keyword=keyword, short_sha=short_sha))
+        if target is not None:
+            assigned[target.line_index] = short_sha
+            matched.append(
+                MatchedItem(line_index=target.line_index, keyword=keyword, short_sha=short_sha)
+            )
             continue
 
-        assigned[target.line_index] = short_sha
-        matched.append(
-            MatchedItem(line_index=target.line_index, keyword=keyword, short_sha=short_sha)
-        )
+        checked_target: ChecklistItem | None = None
+        for entry in checked_items:
+            if lower_keyword in entry.backtick_tokens:
+                checked_target = entry
+                break
+        if checked_target is None and not has_exact_backtick_line:
+            for entry in checked_items:
+                if lower_keyword in entry.lower_rest:
+                    checked_target = entry
+                    break
+
+        if checked_target is not None:
+            already_checked.append(
+                MatchedItem(
+                    line_index=checked_target.line_index,
+                    keyword=keyword,
+                    short_sha=short_sha,
+                )
+            )
+            continue
+
+        unmatched.append(UnmatchedItem(keyword=keyword, short_sha=short_sha))
 
     next_lines: list[str] = []
     for idx, line in enumerate(lines):
@@ -273,6 +302,7 @@ def apply_checklist_matches(
     return ApplyResult(
         updated_body=eol.join(next_lines),
         matched=tuple(matched),
+        already_checked=tuple(already_checked),
         unmatched=tuple(unmatched),
     )
 
@@ -298,10 +328,15 @@ def sync_issue_checklists(
     repository: str,
     token: str,
     fetcher: HttpFetcher = default_http_fetch,
+    *,
+    dry_run: bool = False,
+    strict: bool = False,
 ) -> list[tuple[int, int]]:
-    """Sync matched directives against the GitHub Issues REST API.
+    """Sync or pre-validate directives against the GitHub Issues REST API.
 
-    Returns a list of ``(issue_number, matched_count)`` pairs that were updated.
+    In ``dry_run=True`` mode, performs read-only ``GET`` checks without patching.
+    In ``strict=True`` mode, raises ``ValueError`` if any directive references a
+    missing Issue, a Pull Request, or a keyword matching no checklist item.
     """
     commits = collect_event_commits(event_payload)
     directives = parse_commit_check_directives(commits)
@@ -322,22 +357,24 @@ def sync_issue_checklists(
         "User-Agent": "fermix-sync-issue-checklist",
     }
 
+    errors: list[str] = []
     updated: list[tuple[int, int]] = []
     for issue_number, items in by_issue.items():
         issue_url = f"https://api.github.com/repos/{repository}/issues/{issue_number}"
         get_res = fetcher(issue_url, "GET", headers, None)
         if not get_res.ok:
-            print(
-                f"[sync-issue-checklist] Failed to fetch #{issue_number}: HTTP {get_res.status}",
-                file=sys.stderr,
-            )
+            msg = f"Failed to fetch #{issue_number}: HTTP {get_res.status}"
+            print(f"[sync-issue-checklist] {msg}", file=sys.stderr)
+            errors.append(msg)
             continue
 
         issue = get_res.json()
         if not isinstance(issue, dict):
             continue
         if "pull_request" in issue:
-            print(f"[sync-issue-checklist] Skipping #{issue_number} (is a Pull Request).")
+            msg = f"#{issue_number} is a Pull Request, not an Issue"
+            print(f"[sync-issue-checklist] Skipping {msg}.")
+            errors.append(msg)
             continue
 
         body = issue.get("body")
@@ -346,10 +383,20 @@ def sync_issue_checklists(
 
         if result.unmatched:
             missing = ", ".join(item.keyword for item in result.unmatched)
+            msg = f"#{issue_number} unmatched checklist keyword(s): {missing}"
+            print(f"[sync-issue-checklist] {msg}", file=sys.stderr)
+            errors.append(msg)
+
+        if dry_run:
             print(
-                f"[sync-issue-checklist] #{issue_number} unmatched keywords: {missing}",
-                file=sys.stderr,
+                f"[sync-issue-checklist] [dry-run] #{issue_number}: "
+                f"{len(result.matched)} match(es), "
+                f"{len(result.already_checked)} already checked, "
+                f"{len(result.unmatched)} unmatched."
             )
+            if result.matched:
+                updated.append((issue_number, len(result.matched)))
+            continue
 
         if not result.matched or result.updated_body == body_text:
             print(f"[sync-issue-checklist] #{issue_number} already up to date.")
@@ -372,28 +419,59 @@ def sync_issue_checklists(
         )
         updated.append((issue_number, len(result.matched)))
 
+    if strict and errors:
+        raise ValueError("; ".join(errors))
+
     return updated
 
 
-def main() -> int:
-    event_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Sync or validate Issue checklist directives.")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate directives against GitHub Issues without patching.",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero if any directive references a missing Issue or unmatched keyword.",
+    )
+    args = parser.parse_args(argv)
+
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     token = os.environ.get("GITHUB_TOKEN", "").strip()
+    event_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
+    pr_title = os.environ.get("PR_TITLE", "").strip()
+    pr_body = os.environ.get("PR_BODY", "").strip()
 
-    if not event_path or not repository or not token:
-        print(
-            "[sync-issue-checklist] Missing GITHUB_EVENT_PATH / GITHUB_REPOSITORY / "
-            "GITHUB_TOKEN; skipping."
+    event_payload: dict[str, Any] = {}
+    if pr_title or pr_body:
+        event_payload = {"pull_request": {"title": pr_title, "body": pr_body}}
+    elif event_path and Path(event_path).is_file():
+        loaded = json.loads(Path(event_path).read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            event_payload = loaded
+
+    if not event_payload:
+        print("[sync-issue-checklist] No event payload or PR_TITLE/PR_BODY provided; skipping.")
+        return 0
+
+    if not repository or not token:
+        print("[sync-issue-checklist] Missing GITHUB_REPOSITORY / GITHUB_TOKEN; skipping.")
+        return 0
+
+    try:
+        sync_issue_checklists(
+            event_payload=event_payload,
+            repository=repository,
+            token=token,
+            dry_run=args.dry_run,
+            strict=args.strict,
         )
-        return 0
-
-    payload_text = Path(event_path).read_text(encoding="utf-8")
-    event_payload = json.loads(payload_text)
-    if not isinstance(event_payload, dict):
-        print("[sync-issue-checklist] Unexpected non-object event payload; skipping.")
-        return 0
-
-    sync_issue_checklists(event_payload=event_payload, repository=repository, token=token)
+    except ValueError as exc:
+        print(f"[sync-issue-checklist] STRICT VALIDATION FAILED: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

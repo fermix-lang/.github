@@ -13,7 +13,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import pr_refresh_policy as refresh  # noqa: E402
 import sync_issue_checklist as checklist  # noqa: E402
+import sync_roadmap_drift as drift  # noqa: E402
 import verify_docs as docs  # noqa: E402
+import verify_governance as gov  # noqa: E402
 
 
 class SyncIssueChecklistTests(unittest.TestCase):
@@ -82,16 +84,22 @@ class SyncIssueChecklistTests(unittest.TestCase):
         )
         self.assertEqual(len(res.matched), 1)
         self.assertEqual(res.matched[0].keyword, "@volatile_read")
+        self.assertEqual(len(res.already_checked), 1)
+        self.assertEqual(res.already_checked[0].keyword, "existing_item")
+        self.assertEqual(len(res.unmatched), 1)
+        self.assertEqual(res.unmatched[0].keyword, "fenced_item")
         self.assertIn("- [x] Implement parser for `@volatile_read` `(f1bb919)`", res.updated_body)
         self.assertIn("- [ ] Mention volatile_read in docs", res.updated_body)
         self.assertIn("- [ ] `fenced_item` should not be ticked", res.updated_body)
 
-        # Running a second time is idempotent
+        # Running a second time is idempotent and classifies item as already_checked
         second = checklist.apply_checklist_matches(
             res.updated_body,
             [("@volatile_read", "f1bb919")],
         )
         self.assertEqual(second.matched, ())
+        self.assertEqual(len(second.already_checked), 1)
+        self.assertEqual(second.unmatched, ())
         self.assertEqual(second.updated_body, res.updated_body)
 
     def test_sync_issue_checklists_patches_issue_and_skips_pr(self) -> None:
@@ -135,6 +143,115 @@ class SyncIssueChecklistTests(unittest.TestCase):
         self.assertEqual(updated, [(35, 1)])
         self.assertEqual(len(patched), 1)
         self.assertIn("- [x] Add `S5` precedence `(4934c72)`", patched[0][1])
+
+    def test_dry_run_strict_validates_without_patching_and_rejects_typos(self) -> None:
+        patch_calls: list[str] = []
+
+        def fake_fetch(
+            url: str,
+            method: str,
+            headers: dict[str, str],
+            body: str | None = None,
+        ) -> checklist.HttpResponse:
+            if method == "PATCH":
+                patch_calls.append(url)
+            if method == "GET" and url.endswith("/issues/34"):
+                return checklist.HttpResponse(
+                    status=200,
+                    body=json.dumps(
+                        {
+                            "number": 34,
+                            "body": "- [ ] **G1 — MVS**\n- [x] **G3 — wrapv**\n",
+                        }
+                    ),
+                )
+            return checklist.HttpResponse(status=404, body="{}")
+
+        ok_payload = {
+            "pull_request": {
+                "title": "fix(checker): close G1",
+                "body": "Check: #34 G1, G3",
+            }
+        }
+        matched = checklist.sync_issue_checklists(
+            ok_payload,
+            repository="fermix-lang/fermix",
+            token="tok",
+            fetcher=fake_fetch,
+            dry_run=True,
+            strict=True,
+        )
+        self.assertEqual(matched, [(34, 1)])
+        self.assertEqual(patch_calls, [])
+
+        bad_payload = {
+            "pull_request": {
+                "title": "fix(checker): typo keyword",
+                "body": "Check: #34 NON_EXISTENT_ITEM",
+            }
+        }
+        with self.assertRaises(ValueError):
+            checklist.sync_issue_checklists(
+                bad_payload,
+                repository="fermix-lang/fermix",
+                token="tok",
+                fetcher=fake_fetch,
+                dry_run=True,
+                strict=True,
+            )
+
+
+class PrTrackingGovernanceTests(unittest.TestCase):
+    def test_feat_fix_perf_require_tracking_ref_or_explicit_none(self) -> None:
+        base_body = "## 简体中文\n\n说明\n\n## Summary\n\nSummary.\n\n## Verification\n\n- [x] ok\n"
+        errs = gov.check_pr_metadata("feat(stage1): add feature", base_body, "dev")
+        self.assertTrue(any("Tracking: none" in e for e in errs))
+
+        with_ref = base_body + "\nRefs: #34\n"
+        self.assertEqual(gov.check_pr_metadata("feat(stage1): add feature", with_ref, "dev"), [])
+
+        with_none = base_body + "\nTracking: none\n"
+        self.assertEqual(gov.check_pr_metadata("perf(stage1): speed up", with_none, "dev"), [])
+
+        # docs/chore PRs do not require a tracking reference
+        self.assertEqual(gov.check_pr_metadata("chore: tidy ci", base_body, "dev"), [])
+
+
+class RoadmapDriftTests(unittest.TestCase):
+    def test_extract_line_refs_distinguishes_pr_and_issue(self) -> None:
+        refs = drift.extract_line_refs(
+            "Finish CI — #29 (PR #28) and https://github.com/fermix-lang/fermix-os/issues/2",
+            default_repo="fermix",
+        )
+        self.assertEqual(
+            refs,
+            (
+                drift.RefTarget("fermix-os", "issue", 2),
+                drift.RefTarget("fermix", "pull", 28),
+                drift.RefTarget("fermix", "issue", 29),
+            ),
+        )
+
+    def test_scan_and_fix_drift_ticks_completed_and_skips_open_and_fences(self) -> None:
+        body = (
+            "## Roadmap\n"
+            "- [ ] Completed work — #29 (PR #28)\n"
+            "- [ ] Still open — #30\n"
+            "```md\n"
+            "- [ ] Fenced — #29\n"
+            "```\n"
+        )
+
+        def fake_resolve(ref: drift.RefTarget) -> drift.RefState:
+            if ref.number in {28, 29}:
+                return drift.RefState(True, f"{ref.repo}#{ref.number} (closed)")
+            return drift.RefState(False, f"{ref.repo}#{ref.number} (open)")
+
+        res = drift.scan_and_fix_drift(body, default_repo="fermix", resolver=fake_resolve)
+        self.assertEqual(len(res.drifted), 1)
+        self.assertIn("- [x] Completed work — #29 (PR #28)", res.updated_body)
+        self.assertIn("- [ ] Still open — #30", res.updated_body)
+        self.assertIn("- [ ] Fenced — #29", res.updated_body)
 
 
 class PrRefreshPolicyTests(unittest.TestCase):
@@ -222,6 +339,7 @@ class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
         )
         self.assertIn("workflow_call:", pr_gov)
         self.assertIn("verify_governance.py --pr-only", pr_gov)
+        self.assertIn("sync_issue_checklist.py --dry-run --strict", pr_gov)
 
         refresh_wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
             encoding="utf-8"

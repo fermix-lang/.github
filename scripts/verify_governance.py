@@ -26,6 +26,7 @@ REQUIRED_FILES: tuple[str, ...] = (
     "profile/README.zh-CN.md",
     "scripts/sync_org_profile.py",
     "scripts/sync_issue_checklist.py",
+    "scripts/sync_roadmap_drift.py",
     "scripts/pr_refresh_policy.py",
     "scripts/verify_docs.py",
     "scripts/verify_governance.py",
@@ -50,6 +51,16 @@ USES_RE = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)")
 SHA_PIN_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 CONVENTIONAL_TITLE_RE = re.compile(
     r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .+"
+)
+TRACKING_REQUIRED_TYPES: frozenset[str] = frozenset({"feat", "fix", "perf"})
+TRACKING_REF_RE = re.compile(
+    r"(?im)(?:"
+    r"\b(?:Refs|Ref|Part\s+of|Closes|Close|Fixes|Fix|Relates\s+to)\s*:?\s*#\d+\b"
+    r"|^\s*(?:Check|Done|Checklist)\s*:\s*.+$"
+    r"|\(#\d+\)"
+    r"|https://github\.com/fermix-lang/[A-Za-z0-9_.-]+/(?:issues|discussions)/\d+"
+    r"|^\s*Tracking\s*:\s*none\b"
+    r")"
 )
 FORBIDDEN_BRAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("stale Qedium org reference", re.compile(r"\bQedium\b")),
@@ -127,7 +138,8 @@ def check_pr_metadata(pr_title: str, pr_body: str, pr_author: str = "") -> list[
         return []
     errors: list[str] = []
     title = pr_title.strip()
-    if title and not CONVENTIONAL_TITLE_RE.match(title):
+    title_match = CONVENTIONAL_TITLE_RE.match(title) if title else None
+    if title and title_match is None:
         errors.append(
             f"PR title `{title}` must follow English Conventional Commits "
             "(e.g. `docs(profile): ...`)."
@@ -152,6 +164,15 @@ def check_pr_metadata(pr_title: str, pr_body: str, pr_author: str = "") -> list[
                 errors.append("PR body must place `## 简体中文` before `## Summary`.")
         if "## Verification" not in pr_body or "- [" not in pr_body:
             errors.append("PR body must include a `## Verification` checklist with checkboxes.")
+
+        if title_match is not None and title_match.group(1) in TRACKING_REQUIRED_TYPES:
+            combined = f"{title}\n{pr_body}"
+            if not TRACKING_REF_RE.search(combined):
+                errors.append(
+                    "PRs with type `feat`, `fix`, or `perf` must reference a tracking Issue "
+                    "(e.g. `Refs: #123`, `Fixes #123`, `Check: #123 keyword`) or explicitly "
+                    "declare `Tracking: none`."
+                )
     return errors
 
 
