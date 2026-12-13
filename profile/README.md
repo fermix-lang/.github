@@ -16,19 +16,26 @@ Whenever building a real wheel exposes a frontend, interval-proof, codegen, or F
 flowchart LR
   C["fermix-lang/fermix<br/>Stage-1 Self-Hosted Compiler · Spec · ABI"]
   T["TOOLCHAIN.toml Contract<br/>Pinned 40-char SHA · Zero-Rust ISO C23 Seed"]
-  W["fermix-lang/fermix-wheels<br/>Pure-Fermix Systems Wheels (ASan / UBSan / TSan)"]
+  W["fermix-lang/fermix-wheels<br/>Userland Software &amp; Systems Libraries"]
+  O["fermix-lang/fermix-os<br/>Bare-Metal x86_64 OS Kernel (QEMU)"]
+  F["fermix-lang/fermix-formal<br/>Lean 4 Memory-Safety &amp; MVS Proofs"]
   C --> T --> W
-  W -- "Exposes Gaps &amp; Minimal Repros" --> C
+  T --> O
+  F -- "Mechanized Soundness" --> C
+  W -- "Exposes Gaps &amp; Repros" --> C
+  O -- "Drives Bare-Metal Features" --> C
 ```
 
 ## Repositories & Architecture
 
-We separate the core compiler from real-world systems wheels behind a versioned `TOOLCHAIN.toml` contract so every wheel acts as an external consumer and zero cross-repo glue code is needed:
+Following a GNU-inspired separation of concerns, we isolate the compiler, userland software wheels, standalone OS kernel, and formal metatheory into focused repositories coupled exclusively through versioned contracts (`TOOLCHAIN.toml`):
 
 | Repository | Focus | Best For |
 | --- | --- | --- |
 | **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | Language spec (`SPEC.md`), frozen Rust Stage-0 reference, pure-Fermix Stage-1 self-hosted compiler + auditable C23 seed, RAII stdlib, `"FMX1"` resilient ABI, and VS Code syntax extension | Compiler engineers, language designers, ABI/FFI developers |
-| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | Pure-Fermix real-world systems infrastructure wheels (checksums, crypto, codecs, wire protocols, resilient ABI gateways) verified end-to-end against pinned `fermix1` under C23 ASan/UBSan/TSan | Systems engineers, protocol & crypto developers, dogfooding contributors |
+| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | GNU-style userland & systems software wheels (checksums, crypto, codecs, wire protocols, resilient ABI gateways) verified end-to-end against pinned `fermix1` under C23 ASan/UBSan/TSan | Systems engineers, protocol & crypto developers, dogfooding contributors |
+| **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** | Standalone bare-metal `x86_64` operating system kernel written from scratch in Fermix and regression-tested under QEMU | OS / kernel developers, bare-metal & systems engineers |
+| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | Formal Lean 4 metatheory and memory-safety proofs (MVS, `sink` ownership, BitVec64 intervals, capabilities, `subscript`/`yield`) | Formal methods & PL theory researchers |
 | **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | Organization landing pages, org-wide community health defaults, and automated Discussions / Issues signal sync | Maintainers, community & governance contributors |
 
 ## Roadmap
@@ -37,7 +44,7 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 
 - **Now**: Zero-Rust self-hosted Stage-1 compiler (`bootstrap/stage1/` + byte-for-byte ISO C23 seed), zero-UB single-thread foundation (`-fwrapv`, default `fermix_trap` bounds checks, bitmask interval narrowing), `'static`-free zero-data-race concurrency (ASan + UBSan + TSan triad), `"FMX1"` resilient ABI hot-upgrades with zero-`unsafe` Rust bindings, and 7+ real-world systems wheels (`SHA-256`, `LZ4`, `RESP2`, `HTTP/1.1`, `Varint Ring`, `Packet Kernel`, `ABI Hot-Upgrade`, plus `fmx_crc32` in `fermix-wheels`).
 - **Next**: Contract-scoped test hygiene & 5-wheel CI gating, Stage-1 native generic stdlib containers (`Vec[T]`, `HashMap[K, V]`, `RingBuf[T]`), self-hosted `fmt` & JSON-RPC `lsp` + enhanced VS Code extension, and bare-metal foundations (`--freestanding`, pluggable `fermix_trap`, MMIO `volatile`, atomic memory orderings, `@section`/`@interrupt`, `raw(Asm)`, ILP32/LP64 cross-compilation).
-- **Later**: **Ultimate Dogfooding Milestone** — a future standalone repository under `fermix-lang/` building a bootable **operating system kernel from scratch in pure Fermix** once bare-metal foundations land; alongside structured async & networking I/O, DWARF/PDB debugging, package supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
+- **Later**: Full multi-subsystem **[`fermix-lang/fermix-os`](https://github.com/fermix-lang/fermix-os)** bare-metal OS kernel (interrupts, virtual memory, scheduling, VFS, resilient drivers) driven by Phase 2 bare-metal compiler primitives; alongside structured async & networking I/O, DWARF/PDB debugging, package supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
 
 ## Community & Contributing
 

@@ -16,19 +16,26 @@
 flowchart LR
   C["fermix-lang/fermix<br/>Stage-1 自举编译器 · 语言规范 · 稳定 ABI"]
   T["TOOLCHAIN.toml 版本化契约<br/>40 位 Commit SHA · 零 Rust ISO C23 种子"]
-  W["fermix-lang/fermix-wheels<br/>纯 Fermix 真实系统基建轮子 (ASan / UBSan / TSan)"]
+  W["fermix-lang/fermix-wheels<br/>用户态系统软件与基础库 (ASan / UBSan / TSan)"]
+  O["fermix-lang/fermix-os<br/>裸机 x86_64 操作系统内核 (QEMU)"]
+  F["fermix-lang/fermix-formal<br/>Lean 4 形式化内存安全与 MVS 证明"]
   C --> T --> W
-  W -- "暴露编译器缺口与最小复现" --> C
+  T --> O
+  F -- "机械化健全性证明" --> C
+  W -- "暴露编译器缺口与复现" --> C
+  O -- "反向驱动裸机能力演进" --> C
 ```
 
 ## 核心仓库与架构
 
-我们通过版本化的 `TOOLCHAIN.toml` 工具链契约将编译器本体与真实系统基建轮子拆分为独立仓库，彻底消除跨仓胶水脚本，让每个轮子以真实外部用户视角持续压测编译器：
+借鉴 GNU 将编译器、用户态软件与操作系统内核严格解耦的架构哲学，我们按职责拆分为四个独立项目仓库，通过版本化的 `TOOLCHAIN.toml` 契约解耦集成、零跨仓胶水脚本：
 
 | 仓库 | 核心职责 | 适合哪类协作者 |
 | --- | --- | --- |
 | **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | 语言规范（`SPEC.md`）、已冻结的 Rust Stage-0 参考实现、纯 Fermix Stage-1 自举编译器与可审计 C23 种子、零 `raw(FFI)` RAII 标准库、`"FMX1"` 弹性 ABI 及 VS Code 语法扩展 | 编译器/语言设计者、ABI 与 FFI 工程师 |
-| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | 纯 Fermix 真实系统基建轮子库（校验和、密码学、压缩编解码、网络协议状态机、跨语言网关），按 `TOOLCHAIN.toml` 零 Rust 引导 `fermix1` 并经 C23 ASan/UBSan/TSan 端到端压测 | 系统工程师、协议/密码学开发者、狗粮压测共建者 |
+| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | 类 GNU 用户态软件与系统基础库（校验和、密码学、压缩编解码、网络协议状态机、跨语言网关），按 `TOOLCHAIN.toml` 零 Rust 引导 `fermix1` 并经 C23 ASan/UBSan/TSan 端到端压测 | 系统工程师、协议/密码学开发者、狗粮压测共建者 |
+| **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** | 独立裸机 `x86_64` 操作系统内核仓库，使用纯 Fermix 从零手搓内核逻辑并在 QEMU 自动化引导回归测试 | 操作系统/内核开发者、裸机与底层系统工程师 |
+| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | Fermix 的 Lean 4 形式化元理论与内存安全证明（MVS、`sink` 所有权、BitVec64 区间域、能力与 `subscript`/`yield`） | 形式化方法与编程语言理论研究者 |
 | **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | 组织中英文主页门面、组织级默认社区健康与治理规范、Discussions / Issues 实时动态自动同步控制面 | 维护者、社区治理与文档协作者 |
 
 ## 路线图
@@ -37,7 +44,7 @@ flowchart LR
 
 - **Now（已落地）**：零 Rust 自举 Stage-1 编译器与逐字节 ISO C23 引导种子、零 UB 单线程地基（`-fwrapv` + 默认越界 `fermix_trap` + 位掩码区间收窄）、无 `'static` 零数据竞争并发（ASan + UBSan + TSan 三合一门禁）、`"FMX1"` 弹性 ABI 热升级与零 `unsafe` Rust 绑定，以及 7+ 个实战系统轮子（`SHA-256`、`LZ4`、`RESP2`、`HTTP/1.1`、`Varint Ring`、`Packet Kernel`、`ABI Hot-Upgrade` 与 `fermix-wheels` 下的 `fmx_crc32`）。
 - **Next（近期推进）**：契约级测试纪律与 5 个实战轮子入 CI、Stage-1 原生泛型标准库容器（`Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、将 `fmt` 与 JSON-RPC `lsp` 迁入 `fermix1` 并增强 VS Code 扩展，以及裸机与内核基础能力（`--freestanding`、可插拔 `fermix_trap`、MMIO `volatile`、显式原子内存序、`@section`/`@interrupt`、`raw(Asm)`、ILP32/LP64 交叉编译）。
-- **Later（远期演进）**：**终极狗粮里程碑**——待裸机基础能力就绪后，在 `fermix-lang/` 下启动独立仓库**用纯 Fermix 从零手搓可引导操作系统内核**；并推进结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
+- **Later（远期演进）**：在 Phase 2 裸机基础能力支撑下持续演进独立仓库 **[`fermix-lang/fermix-os`](https://github.com/fermix-lang/fermix-os)**（中断、虚拟内存、调度、文件系统与弹性驱动 ABI）；并推进结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
 
 ## 社区协作与参与
 
