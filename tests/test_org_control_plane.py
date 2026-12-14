@@ -249,5 +249,34 @@ class VerifyGovernanceTests(unittest.TestCase):
             self.assertEqual(len(errors), 2)
 
 
+    def test_verify_docs_catches_stale_profile_claims(self) -> None:
+        import verify_docs
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "profile").mkdir()
+            common_tail = (
+                "\n## Repositories\n"
+                "[fermix](https://github.com/fermix-lang/fermix) "
+                "[fermix-formal](https://github.com/fermix-lang/fermix-formal) "
+                "[fermix-wheels](https://github.com/fermix-lang/fermix-wheels) "
+                "[fermix-os](https://github.com/fermix-lang/fermix-os)\n"
+                "## Community\n"
+                "<!-- AUTO:START -->\n<!-- AUTO:END -->\n"
+            )
+            (root / "profile" / "README.md").write_text(
+                "# Fermix\n## Method\n## Roadmap\n12 pure-Fermix systems wheels (M0–M2: old)"
+                + common_tail,
+                encoding="utf-8",
+            )
+            (root / "profile" / "README.zh-CN.md").write_text(
+                "# Fermix\n## 方法\n## 路线图\n12 个纯 Fermix 轮子 (M0–M2：old)"
+                + common_tail,
+                encoding="utf-8",
+            )
+            errors = verify_docs.check_profile_parity(root)
+            self.assertTrue(any("stale 12-wheel count" in e for e in errors))
+            self.assertTrue(any("stale M0-M2 fermix-os summary" in e for e in errors))
+
 if __name__ == "__main__":
     unittest.main()
