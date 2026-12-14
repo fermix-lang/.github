@@ -150,7 +150,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib
           import os
           import shutil
           from pathlib import Path
@@ -191,21 +190,21 @@ jobs:
                   f"No release asset files matched patterns {patterns!r} under '{stage_dir}'."
               )
 
-          checksum_lines: list[str] = []
           for name in sorted(matched):
-              dest = out_dir / name
-              shutil.copy2(matched[name], dest)
-              digest = hashlib.sha256(dest.read_bytes()).hexdigest()
-              checksum_lines.append(f"{digest}  {name}\n")
-
-          (out_dir / checksum_name).write_text("".join(checksum_lines), encoding="utf-8")
-          print(f"Staged {len(matched)} asset(s) + {checksum_name}:")
-          for line in checksum_lines:
-              print(f"  {line.strip()}")
+              shutil.copy2(matched[name], out_dir / name)
+          print(f"Staged {len(matched)} asset(s) into {out_dir}/.")
           PY
 
           (
             cd release-assets
+            rm -f "${CHECKSUM_FILENAME}"
+            mapfile -t staged_files < <(find . -maxdepth 1 -type f ! -name "${CHECKSUM_FILENAME}" -printf '%f\n' | LC_ALL=C sort)
+            if [ "${#staged_files[@]}" -eq 0 ]; then
+              echo "::error::No staged release assets found in release-assets/." >&2
+              exit 1
+            fi
+            sha256sum "${staged_files[@]}" > "${CHECKSUM_FILENAME}"
+            cat "${CHECKSUM_FILENAME}"
             sha256sum -c "${CHECKSUM_FILENAME}"
           )
 
@@ -249,32 +248,32 @@ jobs:
               echo "Rolling nightly build from commit \`${SHORT_SHA}\` (\`${GH_SHA}\`)."
               echo ""
               echo "- Workflow run: https://github.com/${GH_REPOSITORY}/actions/runs/${GH_RUN_ID}"
-              echo "- Checksums: \`${CHECKSUM_FILENAME}\`"
+              echo "- Checksums: \`${CHECKSUM_FILENAME}\` (SHA-256)"
             } > "${notes_file}"
           fi
 
           if [ "${RELEASE_MODE}" = "nightly" ]; then
-            if gh release view "${TAG}" >/dev/null 2>&1; then
-              gh release upload "${TAG}" "${assets[@]}" --clobber
-              gh release edit "${TAG}" \
+            if gh release view -R "${GH_REPOSITORY}" "${TAG}" >/dev/null 2>&1; then
+              gh release upload -R "${GH_REPOSITORY}" "${TAG}" "${assets[@]}" --clobber
+              gh release edit -R "${GH_REPOSITORY}" "${TAG}" \
                 --title "${RELEASE_NAME}" \
                 --notes-file "${notes_file}" \
                 --prerelease \
                 --target "${GH_SHA}"
             else
-              gh release create "${TAG}" "${assets[@]}" \
+              gh release create -R "${GH_REPOSITORY}" "${TAG}" "${assets[@]}" \
                 --title "${RELEASE_NAME}" \
                 --notes-file "${notes_file}" \
                 --prerelease \
                 --target "${GH_SHA}"
             fi
           else
-            if gh release view "${TAG}" >/dev/null 2>&1; then
+            if gh release view -R "${GH_REPOSITORY}" "${TAG}" >/dev/null 2>&1; then
               echo "::error::SemVer release '${TAG}' already exists and is immutable." >&2
               exit 1
             fi
 
-            cmd=(gh release create "${TAG}" "${assets[@]}" --title "${RELEASE_NAME}" --target "${GH_SHA}")
+            cmd=(gh release create -R "${GH_REPOSITORY}" "${TAG}" "${assets[@]}" --title "${RELEASE_NAME}" --target "${GH_SHA}")
             if [ "${GH_REF_TYPE}" = "tag" ]; then
               cmd+=(--verify-tag)
             fi
