@@ -15,7 +15,7 @@
 ```mermaid
 flowchart LR
   C["fermix-lang/fermix<br/>Stage-1 自举编译器 · 语言规范 · 稳定 ABI"]
-  T["TOOLCHAIN.toml 版本化契约<br/>40 位 Commit SHA · 零 Rust ISO C23 种子"]
+  T["TOOLCHAIN.toml 版本化契约<br/>40/64 位 Commit SHA · 零 Rust ISO C23 种子"]
   W["fermix-lang/fermix-wheels<br/>用户态系统软件与基础库 (ASan / UBSan / TSan)"]
   O["fermix-lang/fermix-os<br/>裸机 x86_64 操作系统内核 (QEMU)"]
   F["fermix-lang/fermix-formal<br/>Lean 4 形式化内存安全与 MVS 证明"]
@@ -42,9 +42,9 @@ flowchart LR
 
 完整分阶段路线图与公开待办见 **[fermix-lang/fermix#33 — 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33)**
 
-- **Now（已落地）**：零 Rust 自举 Stage-1 编译器与逐字节 ISO C23 引导种子、零 UB 单线程地基（`-fwrapv` + 默认越界 `fermix_trap` + 位掩码区间收窄）、无 `'static` 零数据竞争并发（ASan + UBSan + TSan 三合一门禁）、`"FMX1"` 弹性 ABI 热升级与零 `unsafe` Rust 绑定，以及 7+ 个实战系统轮子（`SHA-256`、`LZ4`、`RESP2`、`HTTP/1.1`、`Varint Ring`、`Packet Kernel`、`ABI Hot-Upgrade` 与 `fermix-wheels` 下的 `fmx_crc32`）。
-- **Next（近期推进）**：契约级测试纪律与 5 个实战轮子入 CI、Stage-1 原生泛型标准库容器（`Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、将 `fmt` 与 JSON-RPC `lsp` 迁入 `fermix1` 并增强 VS Code 扩展，以及裸机与内核基础能力（`--freestanding`、可插拔 `fermix_trap`、MMIO `volatile`、显式原子内存序、`@section`/`@interrupt`、`raw(Asm)`、ILP32/LP64 交叉编译）。
-- **Later（远期演进）**：在 Phase 2 裸机基础能力支撑下持续演进独立仓库 **[`fermix-lang/fermix-os`](https://github.com/fermix-lang/fermix-os)**（中断、虚拟内存、调度、文件系统与弹性驱动 ABI）；并推进结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
+- **Now（已落地）**：零 Rust 自举 Stage-1 编译器与逐字节 ISO C23 引导种子、多轨编译与标准输出（`--profile=hosted|freestanding|verify|audit`、`--c-std=c23|c99|c89`、`emit-lean` `fmx-lean-v1`）、零拷贝切片视图、统一 `AbiModule` SSOT、[`fermix-formal`](https://github.com/fermix-lang/fermix-formal) 33 条 Lean 4 机械化定理（零 `sorry`、`nanoda` 独立内核复验）、[`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels) **12 个纯 Fermix 实战系统轮子**（`crc32`/`spsc`/`elf64`/`utf8`/`base64`/`sha256`/`hmac_sha256`/`lz4`/`resp`/`http1`/`varint_ring`/`json`），以及 [`fermix-os`](https://github.com/fermix-lang/fermix-os) 裸机 `x86_64` 内核（M0–M2：IDT/PMM/W^X VMM/Heap/PIT 调度器/SPSC 环，已采用原生 `--profile=freestanding` 并删除 `boot/freestanding_shim/`，QEMU 全绿实测）。
+- **Next（近期推进）**：嵌入式与底层算子一等原语（`fermix#43` Phase 3–4：`checked`/`saturating`/`wrapping` 显式算术、`packed bitfield` + `mmio`、有界循环 `loop(max = N)` 与 `fmx_motor_ctrl` 工业垂直切片）、Stage-1 原生泛型标准库容器（`Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、自举 `fmt` 与 JSON-RPC `lsp`，以及剩余裸机内核原语（`@section`/`@interrupt`、`raw(Asm)`、VirtIO 驱动与 Ring-3 ELF64 用户态）。
+- **Later（远期演进）**：在 [`fermix-os`](https://github.com/fermix-lang/fermix-os) 中实现 `"FMX1"` 弹性 ABI 内核驱动在线热升级、Stage-1 类型化 HIR 语义检查器、结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
 
 ## 社区协作与参与
 
