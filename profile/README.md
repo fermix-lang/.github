@@ -15,7 +15,7 @@ Whenever building a real wheel exposes a frontend, interval-proof, codegen, or F
 ```mermaid
 flowchart LR
   C["fermix-lang/fermix<br/>Stage-1 Self-Hosted Compiler · Spec · ABI"]
-  T["TOOLCHAIN.toml Contract<br/>Pinned 40-char SHA · Zero-Rust ISO C23 Seed"]
+  T["TOOLCHAIN.toml Contract<br/>Pinned 40/64-char SHA · Zero-Rust ISO C23 Seed"]
   W["fermix-lang/fermix-wheels<br/>Userland Software &amp; Systems Libraries"]
   O["fermix-lang/fermix-os<br/>Bare-Metal x86_64 OS Kernel (QEMU)"]
   F["fermix-lang/fermix-formal<br/>Lean 4 Memory-Safety &amp; MVS Proofs"]
@@ -42,9 +42,9 @@ Following a GNU-inspired separation of concerns, we isolate the compiler, formal
 
 Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public TODO](https://github.com/fermix-lang/fermix/discussions/33)**
 
-- **Now**: Zero-Rust self-hosted Stage-1 compiler (`bootstrap/stage1/` + byte-for-byte ISO C23 seed), zero-UB single-thread foundation (`-fwrapv`, default `fermix_trap` bounds checks, bitmask interval narrowing), `'static`-free zero-data-race concurrency (ASan + UBSan + TSan triad), `"FMX1"` resilient ABI hot-upgrades with zero-`unsafe` Rust bindings, and 7+ real-world systems wheels (`SHA-256`, `LZ4`, `RESP2`, `HTTP/1.1`, `Varint Ring`, `Packet Kernel`, `ABI Hot-Upgrade`, plus `fmx_crc32` in `fermix-wheels`).
-- **Next**: Contract-scoped test hygiene & 5-wheel CI gating, Stage-1 native generic stdlib containers (`Vec[T]`, `HashMap[K, V]`, `RingBuf[T]`), self-hosted `fmt` & JSON-RPC `lsp` + enhanced VS Code extension, and bare-metal foundations (`--freestanding`, pluggable `fermix_trap`, MMIO `volatile`, atomic memory orderings, `@section`/`@interrupt`, `raw(Asm)`, ILP32/LP64 cross-compilation).
-- **Later**: Full multi-subsystem **[`fermix-lang/fermix-os`](https://github.com/fermix-lang/fermix-os)** bare-metal OS kernel (interrupts, virtual memory, scheduling, VFS, resilient drivers) driven by Phase 2 bare-metal compiler primitives; alongside structured async & networking I/O, DWARF/PDB debugging, package supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
+- **Now**: Zero-Rust self-hosted Stage-1 compiler (`bootstrap/stage1/` + byte-for-byte ISO C23 seed), multi-profile & multi-standard codegen (`--profile=hosted|freestanding|verify|audit`, `--c-std=c23|c99|c89`, `emit-lean` `fmx-lean-v1`), zero-copy slice views, unified `AbiModule` SSOT, 33 machine-checked Lean 4 theorems in [`fermix-formal`](https://github.com/fermix-lang/fermix-formal) (zero `sorry`, `nanoda` verified), **12 pure-Fermix systems wheels** in [`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels) (`crc32`, `spsc`, `elf64`, `utf8`, `base64`, `sha256`, `hmac_sha256`, `lz4`, `resp`, `http1`, `varint_ring`, `json`), and a freestanding `x86_64` kernel in [`fermix-os`](https://github.com/fermix-lang/fermix-os) (M0–M2: IDT/PMM/W^X VMM/Heap/PIT scheduler/SPSC ring booted in QEMU with `boot/freestanding_shim/` removed).
+- **Next**: Embedded & low-level first-class primitives (`fermix#43` Phase 3–4: `checked`/`saturating`/`wrapping` arithmetic, `packed bitfield` + `mmio`, bounded `loop(max = N)`, `fmx_motor_ctrl` industrial vertical slice), Stage-1 native generic containers (`Vec[T]`, `HashMap[K, V]`, `RingBuf[T]`), self-hosted `fmt` & JSON-RPC `lsp`, and remaining bare-metal kernel features (`@section`/`@interrupt`, `raw(Asm)`, VirtIO drivers, Ring-3 ELF64 userland).
+- **Later**: `"FMX1"` resilient ABI live kernel driver hot-upgrades in [`fermix-os`](https://github.com/fermix-lang/fermix-os), typed HIR Stage-1 checker, structured async & networking I/O, DWARF/PDB debugging, supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
 
 ## Community & Contributing
 
