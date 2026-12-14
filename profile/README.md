@@ -53,18 +53,21 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 
 ### Live Signals · Open Community Work
 
+#### Ecosystem Live Snapshot (SSOT)
+
+- **Compiler ABI & Stage-1 Stdlib**: `ABI v1.0.1 RC (1.0.1-rc1)` · `2` Stage-1 stdlib modules (`bootstrap/stage1/stdlib_*.fmx`)
+- **Pure-Fermix Systems Wheels**: `24` verified wheels ([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))
+- **Bare-Metal Kernel Modules**: `23` pure-Fermix modules ([`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src))
+
 #### Community Discussions
 
+- [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/fermix-lang/fermix/discussions/63) · `General`
 - [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
 
 #### Open Help-Wanted & Wheel-Testing Issues
 
 - [fermix#34 — roadmap(safety): 严格内存安全编译器加固路线图（基于 fermix-formal Lean 4 形式化审计）](https://github.com/fermix-lang/fermix/issues/34) · `help wanted`
-- [fermix-os#2 — roadmap(kernel): language-isolated modular kernel milestones (M1–M3) after M0 QEMU boot](https://github.com/fermix-lang/fermix-os/issues/2) · `help wanted`
-- [fermix#35 — spec(syntax): SPEC v0.2 grammar consistency fixes and syntax evolution roadmap](https://github.com/fermix-lang/fermix/issues/35) · `help wanted`
-- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@inter…](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
 - [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
-- [fermix#30 — feat(std): implement Stage-1 native generic containers (Vec\[T\], HashMap\[K, V\], RingBuf\[T\])](https://github.com/fermix-lang/fermix/issues/30) · `help wanted`
 
 _Refreshed automatically from GitHub Discussions & Issues across public `fermix-lang` repositories._
 <!-- AUTO:END -->

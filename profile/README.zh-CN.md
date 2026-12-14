@@ -53,18 +53,21 @@ flowchart LR
 
 ### 实时动态 · 开放中的社区协作
 
+#### 生态实时快照（跨仓 SSOT）
+
+- **编译器 ABI 与 Stage-1 标准库**：`ABI v1.0.1 RC (1.0.1-rc1)` · `2` 个 Stage-1 标准库模块（`bootstrap/stage1/stdlib_*.fmx`）
+- **纯 Fermix 系统轮子**：`24` 个已验证轮子（[`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels)）
+- **裸机内核模块**：`23` 个纯 Fermix 模块（[`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src)）
+
 #### 开放中的社区讨论（Discussions）
 
+- [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/fermix-lang/fermix/discussions/63) · `General`
 - [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
 
 #### 开放中的工程与轮子压测悬赏（Issues）
 
 - [fermix#34 — roadmap(safety): 严格内存安全编译器加固路线图（基于 fermix-formal Lean 4 形式化审计）](https://github.com/fermix-lang/fermix/issues/34) · `help wanted`
-- [fermix-os#2 — roadmap(kernel): language-isolated modular kernel milestones (M1–M3) after M0 QEMU boot](https://github.com/fermix-lang/fermix-os/issues/2) · `help wanted`
-- [fermix#35 — spec(syntax): SPEC v0.2 grammar consistency fixes and syntax evolution roadmap](https://github.com/fermix-lang/fermix/issues/35) · `help wanted`
-- [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@inter…](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
 - [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
-- [fermix#30 — feat(std): implement Stage-1 native generic containers (Vec\[T\], HashMap\[K, V\], RingBuf\[T\])](https://github.com/fermix-lang/fermix/issues/30) · `help wanted`
 
 _本区块由 `fermix-lang` 组织下所有公开仓库的 Discussions 与 Issues 自动刷新。_
 <!-- AUTO:END -->
