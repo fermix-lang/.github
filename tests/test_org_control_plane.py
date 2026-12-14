@@ -249,6 +249,16 @@ class VerifyGovernanceTests(unittest.TestCase):
             self.assertEqual(len(errors), 2)
 
 
+
+    def test_render_block_includes_ecosystem_ssot_metrics(self) -> None:
+        en = sync.render_block("en", issues=[], discussions=[], metrics=sync.SAMPLE_METRICS)
+        zh = sync.render_block("zh", issues=[], discussions=[], metrics=sync.SAMPLE_METRICS)
+        self.assertIn("Ecosystem Live Snapshot (SSOT)", en)
+        self.assertIn("ABI v1.0.1 RC (1.0.1-rc1)", en)
+        self.assertIn("`20` verified wheels", en)
+        self.assertIn("生态实时快照（跨仓 SSOT）", zh)
+        self.assertIn("`17` 个纯 Fermix 模块", zh)
+
     def test_verify_docs_catches_stale_profile_claims(self) -> None:
         import verify_docs
 
@@ -265,7 +275,9 @@ class VerifyGovernanceTests(unittest.TestCase):
                 "<!-- AUTO:START -->\n<!-- AUTO:END -->\n"
             )
             (root / "profile" / "README.md").write_text(
-                "# Fermix\n## Method\n## Roadmap\n12 pure-Fermix systems wheels (M0–M2: old)"
+                "# Fermix\n## Method\n## Roadmap\n"
+                "12 pure-Fermix systems wheels (M0–M2: old)\n"
+                "- **Next**: Stage-1 native generic containers"
                 + common_tail,
                 encoding="utf-8",
             )
@@ -277,6 +289,7 @@ class VerifyGovernanceTests(unittest.TestCase):
             errors = verify_docs.check_profile_parity(root)
             self.assertTrue(any("stale 12-wheel count" in e for e in errors))
             self.assertTrue(any("stale M0-M2 fermix-os summary" in e for e in errors))
+            self.assertTrue(any("stale Next Stage-1 generic containers" in e for e in errors))
 
 if __name__ == "__main__":
     unittest.main()

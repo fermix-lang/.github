@@ -13,6 +13,7 @@ fetches open/pinned community Discussions and open `help wanted` / `wheel-testin
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -73,6 +74,14 @@ class OrgDiscussion:
     pinned: bool = False
 
 
+@dataclass(frozen=True)
+class EcosystemMetrics:
+    abi_version: str
+    stage1_stdlib_count: int
+    wheels_count: int
+    kernel_modules_count: int
+
+
 TARGETS: tuple[Target, ...] = (
     Target(file="profile/README.md", lang="en"),
     Target(file="profile/README.zh-CN.md", lang="zh"),
@@ -111,6 +120,17 @@ SAMPLE_ISSUES: tuple[OrgIssue, ...] = (
         labels=("help wanted",),
         updated_at="2026-12-10T00:00:00Z",
     ),
+)
+
+SAMPLE_METRICS = EcosystemMetrics(
+    abi_version="ABI v1.0.1 RC (1.0.1-rc1)",
+    stage1_stdlib_count=2,
+    wheels_count=20,
+    kernel_modules_count=17,
+)
+
+SPEC_ABI_RE = re.compile(
+    r"(?m)^###\s+\d+\.\d+\s+(ABI v[0-9.]+(?:\s+RC)?)\s+\(`([^`]+)`\)"
 )
 
 SAMPLE_DISCUSSIONS: tuple[OrgDiscussion, ...] = (
@@ -267,6 +287,7 @@ def render_block(
     lang: Lang,
     issues: Sequence[OrgIssue],
     discussions: Sequence[OrgDiscussion],
+    metrics: EcosystemMetrics | None = None,
 ) -> str:
     lines: list[str] = [START_MARKER]
     if lang == "en":
@@ -276,6 +297,25 @@ def render_block(
         lines.append("")
         lines.append("### Live Signals · Open Community Work")
         lines.append("")
+        if metrics is not None:
+            lines.append("#### Ecosystem Live Snapshot (SSOT)")
+            lines.append("")
+            lines.append(
+                f"- **Compiler ABI & Stage-1 Stdlib**: `{metrics.abi_version}` · "
+                f"`{metrics.stage1_stdlib_count}` Stage-1 stdlib modules "
+                "(`bootstrap/stage1/stdlib_*.fmx`)"
+            )
+            lines.append(
+                f"- **Pure-Fermix Systems Wheels**: `{metrics.wheels_count}` verified wheels "
+                "([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))"
+            )
+            lines.append(
+                f"- **Bare-Metal Kernel Modules**: `{metrics.kernel_modules_count}` "
+                "pure-Fermix modules "
+                "([`fermix-os/kernel/src/`]"
+                "(https://github.com/fermix-lang/fermix-os/tree/main/kernel/src))"
+            )
+            lines.append("")
         if not discussions and not issues:
             lines.append(
                 "No open Discussions or `help wanted` / `wheel-testing` issues are currently "
@@ -320,6 +360,23 @@ def render_block(
         lines.append("")
         lines.append("### 实时动态 · 开放中的社区协作")
         lines.append("")
+        if metrics is not None:
+            lines.append("#### 生态实时快照（跨仓 SSOT）")
+            lines.append("")
+            lines.append(
+                f"- **编译器 ABI 与 Stage-1 标准库**：`{metrics.abi_version}` · "
+                f"`{metrics.stage1_stdlib_count}` 个 Stage-1 标准库模块"
+                "（`bootstrap/stage1/stdlib_*.fmx`）"
+            )
+            lines.append(
+                f"- **纯 Fermix 系统轮子**：`{metrics.wheels_count}` 个已验证轮子"
+                "（[`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels)）"
+            )
+            lines.append(
+                f"- **裸机内核模块**：`{metrics.kernel_modules_count}` 个纯 Fermix 模块"
+                "（[`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src)）"
+            )
+            lines.append("")
         if not discussions and not issues:
             lines.append(
                 "当前 `fermix-lang` 组织下暂无待认领的开放讨论或 `help wanted` / "
@@ -528,10 +585,76 @@ def fetch_discussions(
     return select_discussions(open_discussions)
 
 
+def fetch_ecosystem_metrics(offline: bool) -> EcosystemMetrics | None:
+    if offline:
+        log("offline mode: using deterministic sample ecosystem SSOT metrics")
+        return SAMPLE_METRICS
+
+    try:
+        spec_payload = github_get_json(f"/repos/{ORG}/fermix/contents/SPEC.md")
+        abi_version = "ABI v1.0.1 RC"
+        if isinstance(spec_payload, dict) and isinstance(spec_payload.get("content"), str):
+            raw_spec = base64.b64decode(spec_payload["content"]).decode("utf-8", errors="replace")
+            match = SPEC_ABI_RE.search(raw_spec)
+            if match:
+                abi_version = f"{match.group(1)} ({match.group(2)})"
+
+        stage1_payload = github_get_json(f"/repos/{ORG}/fermix/contents/bootstrap/stage1")
+        stage1_stdlib_count = (
+            sum(
+                1
+                for item in stage1_payload
+                if isinstance(item, dict)
+                and item.get("type") == "file"
+                and isinstance(item.get("name"), str)
+                and item["name"].startswith("stdlib_")
+                and item["name"].endswith(".fmx")
+            )
+            if isinstance(stage1_payload, list)
+            else 0
+        )
+
+        wheels_payload = github_get_json(f"/repos/{ORG}/fermix-wheels/contents/wheels")
+        wheels_count = (
+            sum(
+                1
+                for item in wheels_payload
+                if isinstance(item, dict) and item.get("type") == "dir"
+            )
+            if isinstance(wheels_payload, list)
+            else 0
+        )
+
+        kernel_payload = github_get_json(f"/repos/{ORG}/fermix-os/contents/kernel/src")
+        kernel_modules_count = (
+            sum(
+                1
+                for item in kernel_payload
+                if isinstance(item, dict)
+                and item.get("type") == "file"
+                and isinstance(item.get("name"), str)
+                and item["name"].endswith(".fmx")
+            )
+            if isinstance(kernel_payload, list)
+            else 0
+        )
+
+        return EcosystemMetrics(
+            abi_version=abi_version,
+            stage1_stdlib_count=stage1_stdlib_count,
+            wheels_count=wheels_count,
+            kernel_modules_count=kernel_modules_count,
+        )
+    except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
+        log(f"warning: skipping live ecosystem SSOT metrics ({exc})")
+        return None
+
+
 def sync_profile(root: Path, dry_run: bool, offline: bool) -> None:
     repos = discover_org_repos(offline=offline)
     issues = fetch_issues(offline=offline, repos=repos)
     discussions = fetch_discussions(offline=offline, repos=repos)
+    metrics = fetch_ecosystem_metrics(offline=offline)
     log(
         f"scanned {len(repos)} repo(s) ({', '.join(repos)}): fetched {len(discussions)} "
         f"open discussion(s) and {len(issues)} open issue(s)"
@@ -540,7 +663,9 @@ def sync_profile(root: Path, dry_run: bool, offline: bool) -> None:
     for target in TARGETS:
         file_path = root / target.file
         original = file_path.read_text(encoding="utf-8")
-        rendered = render_block(target.lang, issues=issues, discussions=discussions)
+        rendered = render_block(
+            target.lang, issues=issues, discussions=discussions, metrics=metrics
+        )
         updated = replace_block(original, rendered, target.file)
 
         if dry_run:

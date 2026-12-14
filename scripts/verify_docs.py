@@ -28,6 +28,13 @@ STALE_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("stale 12-wheel count", re.compile(r"\b12\s+pure-Fermix|12\s*个纯\s*Fermix")),
     ("stale 7+ wheel count", re.compile(r"\b7\+\s+real-world\s+systems\s+wheels")),
     ("stale M0-M2 fermix-os summary", re.compile(r"\(M0[–-]M2[:：]")),
+    (
+        "stale Next Stage-1 generic containers",
+        re.compile(
+            r"\*\*Next[^\n]*(?:Stage-1 native generic containers"
+            r"|Stage-1 原生泛型标准库容器)"
+        ),
+    ),
 )
 
 # Workflows that intentionally push commits back to main using GITHUB_TOKEN.
