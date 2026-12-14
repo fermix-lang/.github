@@ -59,11 +59,9 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 
 #### Open Help-Wanted & Wheel-Testing Issues
 
-- [fermix-wheels#2 — roadmap(wheels): build pure-Fermix UTF-8/JSON/crypto/SPSC/ELF64 wheels for compiler stress-testing and fermix…](https://github.com/fermix-lang/fermix-wheels/issues/2) · `help wanted`
-- [fermix-formal#1 — roadmap(proofs): extend Lean 4 metatheory for BitVec ops, multi-cap raw/MMIO, generics, resilient VWT, and em…](https://github.com/fermix-lang/fermix-formal/issues/1) · `help wanted`
-- [fermix#35 — spec(syntax): SPEC v0.2 grammar consistency fixes and syntax evolution roadmap](https://github.com/fermix-lang/fermix/issues/35) · `help wanted`
 - [fermix#34 — roadmap(safety): 严格内存安全编译器加固路线图（基于 fermix-formal Lean 4 形式化审计）](https://github.com/fermix-lang/fermix/issues/34) · `help wanted`
 - [fermix-os#2 — roadmap(kernel): language-isolated modular kernel milestones (M1–M3) after M0 QEMU boot](https://github.com/fermix-lang/fermix-os/issues/2) · `help wanted`
+- [fermix#35 — spec(syntax): SPEC v0.2 grammar consistency fixes and syntax evolution roadmap](https://github.com/fermix-lang/fermix/issues/35) · `help wanted`
 - [fermix#32 — feat(bare-metal): add --freestanding, pluggable fermix_trap, MMIO volatile, atomic orderings, @section/@inter…](https://github.com/fermix-lang/fermix/issues/32) · `help wanted`
 - [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
 - [fermix#30 — feat(std): implement Stage-1 native generic containers (Vec\[T\], HashMap\[K, V\], RingBuf\[T\])](https://github.com/fermix-lang/fermix/issues/30) · `help wanted`
