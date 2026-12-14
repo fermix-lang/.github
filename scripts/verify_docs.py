@@ -24,6 +24,11 @@ SKIP_DIRS: frozenset[str] = frozenset({".git", ".venv", "__pycache__", "node_mod
 AUTO_START = "<!-- AUTO:START -->"
 AUTO_END = "<!-- AUTO:END -->"
 CORE_REPOS: tuple[str, ...] = ("fermix", "fermix-formal", "fermix-wheels", "fermix-os")
+STALE_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("stale 12-wheel count", re.compile(r"\b12\s+pure-Fermix|12\s*个纯\s*Fermix")),
+    ("stale 7+ wheel count", re.compile(r"\b7\+\s+real-world\s+systems\s+wheels")),
+    ("stale M0-M2 fermix-os summary", re.compile(r"\(M0[–-]M2[:：]")),
+)
 
 # Workflows that intentionally push commits back to main using GITHUB_TOKEN.
 PERSIST_CREDENTIALS_ALLOWLIST: frozenset[str] = frozenset(
@@ -148,6 +153,11 @@ def check_profile_parity(root: Path = ROOT) -> list[str]:
             f"profile/README.md ({len(en_h2)} H2 sections) and profile/README.zh-CN.md "
             f"({len(zh_h2)} H2 sections) have mismatched section counts"
         )
+
+    for rel, text in (("profile/README.md", en_text), ("profile/README.zh-CN.md", zh_text)):
+        for label, pattern in STALE_PROFILE_PATTERNS:
+            if pattern.search(text):
+                errors.append(f"{rel}: contains {label}")
 
     return errors
 
