@@ -230,6 +230,8 @@ class VerifyGovernanceTests(unittest.TestCase):
                 "    steps:\n"
                 "      - uses: ./.github/actions/local\n"
                 f"      - uses: actions/checkout@{sha1}\n"
+                "        with:\n"
+                "          persist-credentials: false\n"
                 f"      - uses: astral-sh/setup-uv@{sha256}\n",
                 encoding="utf-8",
             )
@@ -293,3 +295,53 @@ class VerifyGovernanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OrgWorkflowSupplyChainGateTests(unittest.TestCase):
+    def test_workflow_supply_chain_hygiene_rejects_violations(self) -> None:
+        sha1 = "a" * 40
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "bad.yml").write_text(
+                "# permissions: read-all\n"
+                "on:\n"
+                "  pull_request_target:\n"
+                "jobs:\n"
+                "  t:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n"
+                f"      - uses: actions/checkout@{sha1} # v7\n",
+                encoding="utf-8",
+            )
+            errors = gov.check_actions_sha_pinning(root, skip_pin_check=True)
+            self.assertTrue(any("permissions:" in e for e in errors), errors)
+            self.assertTrue(any("timeout-minutes:" in e for e in errors), errors)
+            self.assertTrue(any("pull_request_target" in e for e in errors), errors)
+            self.assertTrue(any("persist-credentials: false" in e for e in errors), errors)
+
+    def test_verify_action_tag_pins_catches_mismatch_and_handles_offline(self) -> None:
+        def fake_fetcher(_repo: str) -> tuple[dict[str, str], dict[str, str]]:
+            return (
+                {"v7": "a" * 40, "v4": "b" * 40},
+                {"a" * 40: "v7", "b" * 40: "v4"},
+            )
+
+        def offline_fetcher(_repo: str) -> None:
+            return None
+
+        errors, warnings = gov.verify_action_tag_pins(
+            [(".github/workflows/ci.yml", 10, "actions/checkout", "b" * 40, "v7")],
+            fetcher=fake_fetcher,
+        )
+        self.assertEqual(len(errors), 1)
+        self.assertIn("mismatching major", errors[0])
+        self.assertEqual(warnings, [])
+
+        offline_errors, offline_warnings = gov.verify_action_tag_pins(
+            [(".github/workflows/ci.yml", 10, "actions/checkout", "a" * 40, "v7")],
+            fetcher=offline_fetcher,
+        )
+        self.assertEqual(offline_errors, [])
+        self.assertEqual(len(offline_warnings), 1)

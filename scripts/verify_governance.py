@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,18 +95,162 @@ def check_profile_markers(root: Path = ROOT) -> list[str]:
     return errors
 
 
-def check_actions_sha_pinning(root: Path = ROOT) -> list[str]:
+ACTION_TAG_COMMENT_RE = re.compile(r"#\s*(v[0-9][0-9A-Za-z.\-_]*)\s*$")
+TOP_LEVEL_PERMISSIONS_RE = re.compile(r"(?m)^permissions:[ \t]*(?:\S|$)")
+RUNS_ON_RE = re.compile(r"(?m)^[ \t]*runs-on:[ \t]*\S")
+TIMEOUT_MINUTES_RE = re.compile(r"(?m)^[ \t]*timeout-minutes:[ \t]*\d+")
+PULL_REQUEST_TARGET_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:-[ \t]*)?pull_request_target[ \t]*(?::|$)"
+)
+CHECKOUT_ACTION_RE = re.compile(r"(?:^|/)checkout@")
+PERSIST_CRED_FALSE_RE = re.compile(r"persist-credentials:[ \t]*false")
+
+TagMap = tuple[dict[str, str], dict[str, str]]
+TagFetcher = Callable[[str], TagMap | None]
+
+
+def _strip_yaml_comments(text: str) -> str:
+    return re.sub(r"(?m)^[ \t]*#.*", "", text)
+
+
+def _extract_step_block(lines: list[str], start_idx: int) -> str:
+    key_col = lines[start_idx].index("uses:")
+    out: list[str] = []
+    for line in lines[start_idx + 1 :]:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" \t"))
+        if indent < key_col:
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def _fetch_upstream_tags(repo: str) -> TagMap | None:
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    try:
+        proc = subprocess.run(
+            ["git", "ls-remote", "--tags", f"https://github.com/{repo}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    by_tag: dict[str, str] = {}
+    tag_of_sha: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        sha, ref_name = parts
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            continue
+        match = re.match(r"^refs/tags/(.+?)(\^\{\})?$", ref_name)
+        if not match:
+            continue
+        tag, is_deref = match.group(1), bool(match.group(2))
+        if is_deref or tag not in by_tag:
+            by_tag[tag] = sha
+            tag_of_sha.setdefault(sha, tag)
+    return by_tag, tag_of_sha
+
+
+def _major_tag(tag: str) -> str:
+    match = re.match(r"^(v\d+)", tag)
+    return match.group(1) if match else tag
+
+
+def verify_action_tag_pins(
+    tasks: list[tuple[str, int, str, str, str]],
+    fetcher: TagFetcher = _fetch_upstream_tags,
+) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    cache: dict[str, TagMap | None] = {}
+
+    for rel, lineno, repo, pin, tag in tasks:
+        if repo not in cache:
+            cache[repo] = fetcher(repo)
+        info = cache[repo]
+        if info is None:
+            warnings.append(
+                f"{rel}:{lineno}: skipped upstream tag check for `{repo}` (network unavailable)"
+            )
+            continue
+        by_tag, tag_of_sha = info
+        exact = by_tag.get(tag)
+        if exact is not None:
+            if exact == pin:
+                continue
+            actual = tag_of_sha.get(pin)
+            if actual is None:
+                errors.append(
+                    f"{rel}:{lineno}: `{repo}@{pin[:12]}...` is not any published tag commit "
+                    f"on `{repo}` (comment claims `{tag}`)"
+                )
+            elif _major_tag(actual) == _major_tag(tag):
+                warnings.append(
+                    f"{rel}:{lineno}: `{repo}` pin resolves to `{actual}` "
+                    f"while comment says `{tag}`"
+                )
+            else:
+                errors.append(
+                    f"{rel}:{lineno}: `{repo}` pin resolves to `{actual}`, "
+                    f"mismatching major of comment `{tag}`"
+                )
+            continue
+
+        actual = tag_of_sha.get(pin)
+        if actual is not None:
+            errors.append(
+                f"{rel}:{lineno}: tag `{tag}` does not exist on `{repo}`; "
+                f"pin resolves to `{actual}`"
+            )
+        else:
+            warnings.append(
+                f"{rel}:{lineno}: could not verify tag `{tag}` or pin "
+                f"`{pin[:12]}...` on `{repo}`"
+            )
+    return errors, warnings
+
+
+def check_actions_sha_pinning(
+    root: Path = ROOT,
+    *,
+    skip_pin_check: bool | None = None,
+    tag_fetcher: TagFetcher = _fetch_upstream_tags,
+) -> list[str]:
     errors: list[str] = []
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
         return ["Missing .github/workflows/ directory."]
 
+    if skip_pin_check is None:
+        skip_pin_check = os.environ.get("SKIP_PIN_CHECK") == "1"
+
+    pin_tasks: list[tuple[str, int, str, str, str]] = []
+
     for yml in sorted(wf_dir.glob("*.yml")):
         rel = yml.relative_to(root).as_posix()
         text = yml.read_text(encoding="utf-8")
-        if "permissions:" not in text:
+        stripped = _strip_yaml_comments(text)
+
+        if not TOP_LEVEL_PERMISSIONS_RE.search(stripped):
             errors.append(f"{rel}: missing explicit top-level `permissions:` block")
-        for lineno, line in enumerate(text.splitlines(), start=1):
+        if RUNS_ON_RE.search(stripped) and not TIMEOUT_MINUTES_RE.search(stripped):
+            errors.append(f"{rel}: jobs using `runs-on:` must declare `timeout-minutes:`")
+        if PULL_REQUEST_TARGET_RE.search(stripped):
+            errors.append(f"{rel}: `pull_request_target` is forbidden by supply-chain governance")
+
+        lines = text.splitlines()
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if line.lstrip().startswith("#"):
+                continue
             match = USES_RE.match(line)
             if match is None:
                 continue
@@ -116,6 +262,31 @@ def check_actions_sha_pinning(root: Path = ROOT) -> list[str]:
                     f"{rel}:{lineno}: GitHub Action `{target}` must be pinned to a "
                     "40-char (SHA-1) or 64-char (SHA-256) commit SHA"
                 )
+                continue
+
+            if CHECKOUT_ACTION_RE.search(target):
+                step_body = _extract_step_block(lines, idx)
+                if not PERSIST_CRED_FALSE_RE.search(step_body):
+                    errors.append(
+                        f"{rel}:{lineno}: `{target}` step must explicitly set "
+                        "`persist-credentials: false`"
+                    )
+
+            tag_match = ACTION_TAG_COMMENT_RE.search(line)
+            if tag_match and not skip_pin_check:
+                action_path, pin = target.rsplit("@", 1)
+                parts = action_path.split("/")
+                if len(parts) >= 2 and len(pin) == 40:
+                    pin_tasks.append(
+                        (rel, lineno, f"{parts[0]}/{parts[1]}", pin, tag_match.group(1))
+                    )
+
+    if pin_tasks and not skip_pin_check:
+        pin_errors, pin_warnings = verify_action_tag_pins(pin_tasks, fetcher=tag_fetcher)
+        for warning in pin_warnings:
+            print(f"Governance warning: {warning}", file=sys.stderr)
+        errors.extend(pin_errors)
+
     return errors
 
 
@@ -178,11 +349,22 @@ def check_pr_metadata(pr_title: str, pr_body: str, pr_author: str = "") -> list[
 
 
 def main() -> int:
-    pr_only = "--pr-only" in sys.argv[1:]
-    check_pr = "--check-pr" in sys.argv[1:] or pr_only
+    args = sys.argv[1:]
+    pr_only = "--pr-only" in args
+    check_pr = "--check-pr" in args or pr_only
+    check_workflows = "--check-workflows" in args
 
     all_errors: list[str] = []
-    if not pr_only:
+    if check_workflows:
+        wf_idx = args.index("--check-workflows")
+        target_root = (
+            Path(args[wf_idx + 1]).resolve()
+            if wf_idx + 1 < len(args) and not args[wf_idx + 1].startswith("--")
+            else Path.cwd()
+        )
+        if (target_root / ".github" / "workflows").is_dir():
+            all_errors.extend(check_actions_sha_pinning(target_root))
+    elif not pr_only:
         all_errors.extend(check_required_and_forbidden_files())
         all_errors.extend(check_profile_markers())
         all_errors.extend(check_actions_sha_pinning())
