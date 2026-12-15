@@ -56,8 +56,8 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 #### Ecosystem Live Snapshot (SSOT)
 
 - **Compiler ABI & Stage-1 Stdlib**: `ABI v1.0.1 RC (1.0.1-rc1)` · `2` Stage-1 stdlib modules (`bootstrap/stage1/stdlib_*.fmx`)
-- **Pure-Fermix Systems Wheels**: `24` verified wheels ([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))
-- **Bare-Metal Kernel Modules**: `23` pure-Fermix modules ([`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src))
+- **Pure-Fermix Systems Wheels**: `42` verified wheels ([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))
+- **Bare-Metal Kernel Modules**: `27` pure-Fermix modules ([`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src))
 
 #### Community Discussions
 
@@ -66,7 +66,6 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 
 #### Open Help-Wanted & Wheel-Testing Issues
 
-- [fermix#34 — roadmap(safety): 严格内存安全编译器加固路线图（基于 fermix-formal Lean 4 形式化审计）](https://github.com/fermix-lang/fermix/issues/34) · `help wanted`
 - [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
 
 _Refreshed automatically from GitHub Discussions & Issues across public `fermix-lang` repositories._
