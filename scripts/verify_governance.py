@@ -194,7 +194,8 @@ def verify_action_tag_pins(
                 )
             elif _major_tag(actual) == _major_tag(tag):
                 warnings.append(
-                    f"{rel}:{lineno}: `{repo}` pin resolves to `{actual}` while comment says `{tag}`"
+                    f"{rel}:{lineno}: `{repo}` pin resolves to `{actual}` "
+                    f"while comment says `{tag}`"
                 )
             else:
                 errors.append(
