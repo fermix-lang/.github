@@ -19,6 +19,7 @@ REQUIRED_FILES: tuple[str, ...] = (
     "CODE_OF_CONDUCT.md",
     "SECURITY.md",
     "SUPPORT.md",
+    "TRADEMARK.md",
     "FUNDING.yml",
     "PULL_REQUEST_TEMPLATE.md",
     ".gitattributes",
