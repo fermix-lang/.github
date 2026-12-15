@@ -189,7 +189,8 @@ def verify_action_tag_pins(
             actual = tag_of_sha.get(pin)
             if actual is None:
                 errors.append(
-                    f"{rel}:{lineno}: `{repo}@{pin[:12]}...` is not any published tag commit on `{repo}` (comment claims `{tag}`)"
+                    f"{rel}:{lineno}: `{repo}@{pin[:12]}...` is not any published tag commit "
+                    f"on `{repo}` (comment claims `{tag}`)"
                 )
             elif _major_tag(actual) == _major_tag(tag):
                 warnings.append(
@@ -197,18 +198,21 @@ def verify_action_tag_pins(
                 )
             else:
                 errors.append(
-                    f"{rel}:{lineno}: `{repo}` pin resolves to `{actual}`, mismatching major of comment `{tag}`"
+                    f"{rel}:{lineno}: `{repo}` pin resolves to `{actual}`, "
+                    f"mismatching major of comment `{tag}`"
                 )
             continue
 
         actual = tag_of_sha.get(pin)
         if actual is not None:
             errors.append(
-                f"{rel}:{lineno}: tag `{tag}` does not exist on `{repo}`; pin resolves to `{actual}`"
+                f"{rel}:{lineno}: tag `{tag}` does not exist on `{repo}`; "
+                f"pin resolves to `{actual}`"
             )
         else:
             warnings.append(
-                f"{rel}:{lineno}: could not verify tag `{tag}` or pin `{pin[:12]}...` on `{repo}`"
+                f"{rel}:{lineno}: could not verify tag `{tag}` or pin "
+                f"`{pin[:12]}...` on `{repo}`"
             )
     return errors, warnings
 
@@ -263,7 +267,8 @@ def check_actions_sha_pinning(
                 step_body = _extract_step_block(lines, idx)
                 if not PERSIST_CRED_FALSE_RE.search(step_body):
                     errors.append(
-                        f"{rel}:{lineno}: `{target}` step must explicitly set `persist-credentials: false`"
+                        f"{rel}:{lineno}: `{target}` step must explicitly set "
+                        "`persist-credentials: false`"
                     )
 
             tag_match = ACTION_TAG_COMMENT_RE.search(line)
@@ -271,7 +276,9 @@ def check_actions_sha_pinning(
                 action_path, pin = target.rsplit("@", 1)
                 parts = action_path.split("/")
                 if len(parts) >= 2 and len(pin) == 40:
-                    pin_tasks.append((rel, lineno, f"{parts[0]}/{parts[1]}", pin, tag_match.group(1)))
+                    pin_tasks.append(
+                        (rel, lineno, f"{parts[0]}/{parts[1]}", pin, tag_match.group(1))
+                    )
 
     if pin_tasks and not skip_pin_check:
         pin_errors, pin_warnings = verify_action_tag_pins(pin_tasks, fetcher=tag_fetcher)
