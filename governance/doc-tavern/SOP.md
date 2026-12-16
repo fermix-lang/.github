@@ -24,6 +24,7 @@
 - **决策层（Roundtable / Human · `human:architecture`）**：
   - 所有涉及语言语义、ABI、跨仓契约、安全红线或控制面门禁的裁决必须经维护者与酒馆圆桌拍板，对应 Issue 标注 `human:architecture`。
   - 圆桌终审拆解出的可执行子任务必须附带确定性验收命令与文件边界，方能标注 `agent:ready`。
+  - **大颗粒度一次性闭环派单原则（Coarse-Grained Batching）**：Trae 云端执行层的核心价值是长时间全自动推进，严禁将同仓同主题的整改拆成十来分钟就能干完的零碎小单。凡属于同一仓库、不触碰受保护边界且无需跨泳道隔离的关联文档、脚本与单测整改，应一次性合并打包为一个**足够大、端到端自洽的 `agent:ready` 工单**，让云端代理在沙箱内大展身手、一次性彻底干完并跑通全部门禁后再统一提 PR；仅当多泳道需要按互斥文件白名单并行开发，或需与 `human:architecture` 受保护改动解耦时，才拆分为多个 Issue。
 - **执行层（Trae Cloud Agents · `2 accounts × 2 agents = 4 lanes`）**：
   - 组织在 2 个账号 × 2 个并发 Agent 上运行 4 条并行执行泳道：`lane:agent-1`、`lane:agent-2`、`lane:agent-3`、`lane:agent-4`。
   - **选单优先级**：仅认领带 `agent:ready` 且未挂 `status:in-progress` / `status:blocked` / `human:architecture` 的任务，优先选择 `track:no-seed`（不耦合历史 C23 种子代码的纯自举/文档/轮子/形式化/控制面任务）。
@@ -54,6 +55,7 @@ Hosted in `fermix-lang/.github/governance/doc-tavern/SOP.md`, this SOP is the si
    - **Full-House Mode (Owner-Triggered Only)**: Activated solely on explicit owner command for **major releases** or **cross-repo architecture shifts**, running all 6 base critics (`02`–`06` + `08`) plus relevant repo plugins concurrently.
 3. **Dual-Layer Split & 4-Lane Trae Cloud Execution**:
    - **Roundtable / Human (`human:architecture`)**: Owns architecture, language/ABI contracts, cross-repo boundaries, and governance policy decisions.
+   - **Coarse-Grained End-to-End Batching**: Trae Cloud lanes exist for autonomous, long-horizon execution—do **not** fragment cohesive work into 10-minute micro-tickets. Bundle related non-conflicting documentation, script, and test deliverables within the same repository into a single **large, self-contained `agent:ready` work package** so a cloud agent can execute the full vertical slice end-to-end inside its sandbox and deliver one fully verified PR. Split only when isolating disjoint file allowlists across concurrent lanes or separating protected `human:architecture` changes.
    - **Trae Cloud Agents (`2 accounts × 2 agents = 4 lanes`: `lane:agent-1`..`lane:agent-4`)**: Claim only spec-locked `agent:ready` tasks (preferring `track:no-seed`), acquire a claim lock by applying `lane:agent-N` + `status:in-progress` before coding, and swap to `status:blocked` with a concrete blocker note whenever blocked—never weakening `.trae/**`, workflows, or governance scripts.
 4. **Four-Phase Review Flow**:
    - **Phase 1 — Blind Critique (Strict 1-Persona-Per-Context Isolation)**: Every activated critic MUST run in its own isolated context / dedicated subagent (1 persona = 1 subagent, launched in parallel). Never bundle multiple critics into a single subagent or let one model switch hats across personas in the same conversation. Critics review blindly (zero visibility into other critics' drafts) with zero generic praise and at least 3 concrete, path/line-anchored defects each.
