@@ -10,7 +10,7 @@
 
 ## Related Issues / Discussions / ADRs
 
-<!-- Closes #... / Refs fermix-lang/fermix#... / Refs ADR-12 -->
+<!-- Closes #123 / Refs: #456 / Refs: https://github.com/fermix-lang/fermix/issues/789 / Tracking: none for feat|fix|perf -->
 
 ## Verification
 

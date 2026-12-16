@@ -10,6 +10,8 @@
 - [`fermix-lang/fermix-wheels`](https://github.com/fermix-lang/fermix-wheels)（纯 Fermix 系统基建轮子）
 - [`fermix-lang/fermix-os`](https://github.com/fermix-lang/fermix-os)（纯 Fermix 裸机 `x86_64` 操作系统内核）
 
+公开辩论统一归档于 [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) 的 `Doc Tavern (文档酒馆)` Announcement 分类；`fermix-lang/.github` 与 `fermix-lang/fermix-formal` 不单独开设 Discussion，统一借道 `fermix-lang/fermix` 归档。
+
 文档酒馆与确定性工程 CI 门禁实行**双轨分治**：
 
 - **确定性 CI 门禁**：守住代码正确性、ABI 契约、编译与示例可运行性（零 LLM 介入，零随机抖动）。
@@ -24,12 +26,11 @@
    - 任何云端执行 Agent 不得擅自越权修改 `human:architecture` 结论或放松治理红线。
 2. **规格锁定执行层（Trae Cloud Agents · 4 并发泳道）**：
    - 架构定稿后拆解为验收标准清晰、范围闭合的任务 Issue，标记 `agent:ready`（优先安排无历史 C23 种子耦合的 `track:no-seed` 任务）。
-   - 云端采用 **2 个账号 × 2 个并发 Agent = 4 条执行泳道**（`lane:agent-1`、`lane:agent-2`、`lane:agent-3`、`lane:agent-4`）并行领单执行。
-   - **领单锁机制**：Agent 认领任务前必须校验 `agent:ready` 且无其他泳道占用；认领时立即挂上对应 `lane:agent-N` 与 `status:in-progress` 锁标签；遇到上游依赖、规格歧义或门禁阻塞时，改挂 `status:blocked` 并写明阻塞原因，严禁强行绕过门禁。
+   - 4 条并行执行泳道（`lane:agent-1` .. `lane:agent-4`）的选单优先级、认领锁与阻塞交接规则统一以 [`AGENTS.md` 第 3 节](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol) 为单一真源，本文不再复制。
 
 ### 双模式与领域插件架构
 
-- **动态路由模式（Dynamic Routing，默认）**：由前置路由专家（`00_dispatch_router`）先评估改动范围与象限，在 0 楼输出《派单清单》，采用 **1 套组织级 Doc Tavern 底座 + 1–2 位仓库专属领域插件刺头**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)），单次聚焦评审封顶 **3–4 个声部** + 必选事实核查官，控成本、去噪音、精准开火。
+- **动态路由模式（Dynamic Routing，默认）**：由前置路由专家（`00_dispatch_router`）先评估改动范围与象限，在 0 楼输出《派单清单》，采用 **1 套组织级底座（`00_dispatch_router` + 必选 `07_fact_checker`）+ 1–2 位仓库专属领域插件刺头**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)），单次聚焦评审发声批评角色封顶 **3–4 位（含必选事实核查官）**，由 `01_tavern_keeper` 统一裁决收口。
 - **全量模式（Full-House，仅维护者显式触发）**：仅在重大版本发布前或跨仓架构变更时由仓库维护者显式拉响，跳过筛选，全员盲审刺头并行上场。
 
 ### 核心资产清单
@@ -63,9 +64,9 @@
 
 - **Deterministic CI** guarantees code correctness, ABI contracts, and runnable examples.
 - **Doc Tavern** guarantees newcomer clarity, systems-veteran credibility, Diátaxis structural purity, `Issue ↔ Discussion ↔ Docs` alignment, and **CI/CD lean & test-suite entropy reduction** (countering AI's append-only bloat bias).
-- **Dual Modes & Lean Domain Plugins**: **Dynamic Routing Mode (default)** uses Persona `00_dispatch_router` to pair the org-wide base with 1–2 repo-specific critics from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) (capping focused sessions at **3–4 voices** total, with mandatory Fact-Checker); **Full-House Mode** is explicitly reserved for the repository owner to trigger full org-wide parallel audits for major releases or cross-repo architecture shifts.
+- **Dual Modes & Lean Domain Plugins**: **Dynamic Routing Mode (default)** uses Persona `00_dispatch_router` to pair 1 org-wide base (`00_dispatch_router` + mandatory `07_fact_checker`) with 1–2 repo-specific critics from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md), capping each focused review at **3–4 speaking critic voices (including the mandatory Fact-Checker)** and synthesizing via `01_tavern_keeper`; **Full-House Mode** is explicitly reserved for the repository owner to trigger full org-wide parallel audits for major releases or cross-repo architecture shifts.
 - **Dual-Layer Split (Architecture vs. Execution)**:
   - **Roundtable / Human (`human:architecture`)**: Decides language semantics, ABI contracts, cross-repo boundaries, governance redlines, and roadmap trade-offs.
-  - **Trae Cloud Agents (`2 accounts × 2 agents = 4 lanes`: `lane:agent-1`..`lane:agent-4`)**: Execute spec-locked `agent:ready` tasks (preferring `track:no-seed` tasks decoupled from legacy C23 seed code) using `status:in-progress` claim locks and transitioning to `status:blocked` with an explicit blocker report whenever gated.
+  - **Trae Cloud Agents (4 lanes: `lane:agent-1`..`lane:agent-4`)**: Execute spec-locked `agent:ready` tasks; the single source for lane selection priority, claim locks, and blocked handoff lives in [`AGENTS.md` Section 3](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol).
 
-Debates are archived in a dedicated **Announcement-format** GitHub Discussions category (`Doc Tavern (文档酒馆)`) whose threads are **locked immediately after creation**, making the full adversarial chain-of-thought publicly read-only while restricting posting strictly to maintainers and authorized assistant accounts.
+Debates for all 5 repositories (with `.github` and `fermix-formal` sharing the host channel) are archived in the **Announcement-format** `Doc Tavern (文档酒馆)` category under [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions). Threads are **locked immediately after creation**, making the full adversarial chain-of-thought publicly read-only while restricting posting strictly to maintainers and authorized assistant accounts.

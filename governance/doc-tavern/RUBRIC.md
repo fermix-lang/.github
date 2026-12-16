@@ -16,6 +16,10 @@
 
 6. **CI/CD 与测试熵减度（CI & Test Entropy Hygiene）**：是否消除或收口了重复 workflow、低价值慢步骤、按 PR/Issue 编号堆砌的碎片测试文件与重复断言，而非只做「只加不减」的加法？
 
+### 附加第 7 维（治理与控制面文档评审必选）
+
+7. **元治理一致性（Meta-Governance Consistency）**：跨文件规则是否保持单一真源与一致措辞（如 4 泳道规则、动态路由声部上限、分支前缀、双语锚点），是否存在互相矛盾的复制段落或已过期例外条款？
+
 ### 放行门槛（Hard Gate）
 
 - 本次激活的所有适用维度均须达到 **>= 4 分**。
@@ -26,4 +30,4 @@
 
 ## English Gate Criteria (v2)
 
-An audited change passes only when every activated rubric dimension scores **>= 4/5** (Core 5 for documentation audits: Clarity, Jargon Hygiene, Technical Credibility, Diátaxis Structural Purity, Empirical Honesty; plus Dimension 6 — **CI & Test Entropy Hygiene** — whenever Persona `08` is activated), the Fact-Checker issues **zero vetoes**, and bilingual documentation stays 100% factually aligned while reading naturally in each language.
+An audited change passes only when every activated rubric dimension scores **>= 4/5** (Core 5 for documentation audits: Clarity, Jargon Hygiene, Technical Credibility, Diátaxis Structural Purity, Empirical Honesty; plus Dimension 6 — **CI & Test Entropy Hygiene** — whenever Persona `08` is activated; plus Dimension 7 — **Meta-Governance Consistency** — for governance/control-plane documentation reviews), the Fact-Checker issues **zero vetoes**, and bilingual documentation stays 100% factually aligned while reading naturally in each language.

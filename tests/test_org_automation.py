@@ -321,6 +321,71 @@ class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
             self.assertTrue(any("broken relative link" in e for e in errors))
             self.assertTrue(any("placeholder" in e for e in errors))
 
+    def test_workflow_checkout_hygiene_has_no_stale_allowlist(self) -> None:
+        self.assertFalse(hasattr(docs, "PERSIST_CREDENTIALS_ALLOWLIST"))
+        sha = "a" * 40
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "org-sync.yml").write_text(
+                "permissions:\n"
+                "  contents: write\n"
+                "jobs:\n"
+                "  sync:\n"
+                "    steps:\n"
+                f"      - uses: actions/checkout@{sha}\n"
+                "        with:\n"
+                "          persist-credentials: false\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(docs.check_workflow_checkout_hygiene(root), [])
+            (wf_dir / "org-sync.yml").write_text(
+                "permissions:\n"
+                "  contents: write\n"
+                "jobs:\n"
+                "  sync:\n"
+                "    steps:\n"
+                f"      - uses: actions/checkout@{sha}\n",
+                encoding="utf-8",
+            )
+            errors = docs.check_workflow_checkout_hygiene(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("persist-credentials: false", errors[0])
+
+    def test_profile_parity_catches_ref_metric_and_zh_anchor_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "profile").mkdir()
+            tail = (
+                "\n## Repositories\n"
+                "[fermix](https://github.com/fermix-lang/fermix) "
+                "[fermix-formal](https://github.com/fermix-lang/fermix-formal) "
+                "[fermix-wheels](https://github.com/fermix-lang/fermix-wheels) "
+                "[fermix-os](https://github.com/fermix-lang/fermix-os)\n"
+                "## Community\n"
+                "<!-- AUTO:START -->\n<!-- AUTO:END -->\n"
+            )
+            (root / "profile" / "README.md").write_text(
+                "# Fermix\n## Method\n## Roadmap\n"
+                "fermix#10 · `27` verified `.lean` modules · `42` verified wheels\n" + tail,
+                encoding="utf-8",
+            )
+            (root / "profile" / "README.zh-CN.md").write_text(
+                "# Fermix\n## 方法\n## 路线图\n"
+                "fermix#11 · `27` 个已验证 `.lean` 模块 · `41` 个已验证轮子\n" + tail,
+                encoding="utf-8",
+            )
+            for rel in docs.ZH_ANCHOR_FILES:
+                (root / rel).write_text("# Doc\n", encoding="utf-8")
+            errors = docs.check_profile_parity(root)
+            self.assertTrue(any("`fermix#NN` references" in e for e in errors), errors)
+            self.assertTrue(any("wheel counts" in e for e in errors), errors)
+            self.assertTrue(
+                any(f"{rel}: missing Simplified Chinese section anchor" in e for e in errors)
+                for rel in docs.ZH_ANCHOR_FILES
+            )
+
     def test_reusable_workflows_and_actionlint_contracts(self) -> None:
         action = (ROOT / ".github" / "actions" / "actionlint" / "action.yml").read_text(
             encoding="utf-8"

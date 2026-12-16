@@ -161,6 +161,91 @@ class SyncOrgProfileTests(unittest.TestCase):
             f"before\n{sync.START_MARKER}\nnew\n{sync.END_MARKER}\nafter\n",
         )
 
+    def test_discussions_query_requests_locked_field(self) -> None:
+        self.assertIn("locked", sync.DISCUSSIONS_QUERY)
+
+    def test_select_discussions_filters_locked_and_doc_tavern_threads(self) -> None:
+        items = [
+            sync.OrgDiscussion(
+                repo="fermix",
+                number=1,
+                title="Public discussion",
+                url="https://github.com/fermix-lang/fermix/discussions/1",
+                category="General",
+                updated_at="2026-12-12T00:00:00Z",
+            ),
+            sync.OrgDiscussion(
+                repo="fermix",
+                number=2,
+                title="Locked audit thread",
+                url="https://github.com/fermix-lang/fermix/discussions/2",
+                category="General",
+                updated_at="2026-12-13T00:00:00Z",
+                locked=True,
+            ),
+            sync.OrgDiscussion(
+                repo="fermix",
+                number=3,
+                title="Doc Tavern audit",
+                url="https://github.com/fermix-lang/fermix/discussions/3",
+                category="Doc Tavern (文档酒馆)",
+                updated_at="2026-12-14T00:00:00Z",
+            ),
+        ]
+        selected = sync.select_discussions(items)
+        self.assertEqual([(d.repo, d.number) for d in selected], [("fermix", 1)])
+        self.assertEqual(
+            len(sync.select_discussions(items, include_internal=True)),
+            3,
+        )
+
+    def test_render_annotates_architecture_gated_issues(self) -> None:
+        gated = sync.OrgIssue(
+            repo="fermix",
+            number=77,
+            title="Cross-repo ABI policy decision",
+            html_url="https://github.com/fermix-lang/fermix/issues/77",
+            labels=("help wanted",),
+            updated_at="2026-12-12T00:00:00Z",
+            architecture_gated=True,
+        )
+        en = sync.render_block("en", issues=[gated], discussions=[])
+        zh = sync.render_block("zh", issues=[gated], discussions=[])
+        self.assertIn("architecture-gated (`human:architecture`)", en)
+        self.assertIn("架构门控（`human:architecture`）", zh)
+
+    def test_merge_issues_preserves_architecture_gate_flag(self) -> None:
+        plain = sync.OrgIssue(
+            repo="fermix",
+            number=9,
+            title="Issue",
+            html_url="https://github.com/fermix-lang/fermix/issues/9",
+            labels=("help wanted",),
+            updated_at="2026-12-01T00:00:00Z",
+        )
+        gated = sync.OrgIssue(
+            repo="fermix",
+            number=9,
+            title="Issue",
+            html_url="https://github.com/fermix-lang/fermix/issues/9",
+            labels=("help wanted",),
+            updated_at="2026-12-02T00:00:00Z",
+            architecture_gated=True,
+        )
+        merged = sync.merge_issues([[plain], [gated]])
+        self.assertEqual(len(merged), 1)
+        self.assertTrue(merged[0].architecture_gated)
+
+    def test_ecosystem_metrics_offline_defaults_to_27_formal_modules(self) -> None:
+        metrics = sync.EcosystemMetrics(
+            abi_version="ABI v1.0.0-beta.1 (1.0.0-beta.1)",
+            stage1_stdlib_count=2,
+            wheels_count=42,
+            kernel_modules_count=27,
+        )
+        self.assertEqual(metrics.formal_modules_count, 27)
+        self.assertEqual(sync.SAMPLE_METRICS.formal_modules_count, 27)
+
 
 class VerifyGovernanceTests(unittest.TestCase):
     def test_repo_governance_passes_on_workspace(self) -> None:
@@ -258,7 +343,7 @@ class VerifyGovernanceTests(unittest.TestCase):
         self.assertIn("Ecosystem Live Snapshot (SSOT)", en)
         self.assertIn("v1.0.0-beta.1", en)
         self.assertIn("ABI v1.0.0-beta.1 (1.0.0-beta.1)", en)
-        self.assertIn("`25` verified `.lean` modules", en)
+        self.assertIn("`27` verified `.lean` modules", en)
         self.assertIn("`42` verified wheels", en)
         self.assertIn("生态实时快照（跨仓 SSOT）", zh)
         self.assertIn("`27` 个纯 Fermix 模块", zh)

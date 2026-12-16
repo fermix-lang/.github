@@ -61,6 +61,7 @@ class OrgIssue:
     html_url: str
     labels: tuple[str, ...]
     updated_at: str
+    architecture_gated: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,7 @@ class OrgDiscussion:
     category: str
     updated_at: str
     pinned: bool = False
+    locked: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,7 @@ class EcosystemMetrics:
     stage1_stdlib_count: int
     wheels_count: int
     kernel_modules_count: int
-    formal_modules_count: int = 25
+    formal_modules_count: int = 27
     compiler_version: str = "v1.0.0-beta.1"
 
 
@@ -129,7 +131,7 @@ SAMPLE_METRICS = EcosystemMetrics(
     stage1_stdlib_count=2,
     wheels_count=42,
     kernel_modules_count=27,
-    formal_modules_count=25,
+    formal_modules_count=27,
     compiler_version="v1.0.0-beta.1",
 )
 
@@ -159,6 +161,7 @@ query($owner: String!, $name: String!) {
         title
         url
         closed
+        locked
         updatedAt
         category { name }
       }
@@ -171,6 +174,14 @@ query($owner: String!, $name: String!) {
   }
 }
 """
+
+# Internal Doc Tavern audit threads are locked immediately after creation and must not
+# leak into the public organization storefront.
+EXCLUDED_DISCUSSION_CATEGORIES: frozenset[str] = frozenset({"Doc Tavern (文档酒馆)"})
+
+
+def is_public_discussion(discussion: OrgDiscussion) -> bool:
+    return not discussion.locked and discussion.category not in EXCLUDED_DISCUSSION_CATEGORIES
 
 
 def log(message: str) -> None:
@@ -219,6 +230,7 @@ def merge_issues(
                     html_url=existing.html_url,
                     labels=merged_labels,
                     updated_at=max(existing.updated_at, issue.updated_at),
+                    architecture_gated=existing.architecture_gated or issue.architecture_gated,
                 )
             else:
                 by_key[key] = OrgIssue(
@@ -228,6 +240,7 @@ def merge_issues(
                     html_url=issue.html_url,
                     labels=normalize_labels(issue.labels),
                     updated_at=issue.updated_at,
+                    architecture_gated=issue.architecture_gated,
                 )
 
     ordered = sorted(
@@ -270,10 +283,13 @@ def merge_issues(
 def select_discussions(
     discussions: Sequence[OrgDiscussion],
     limit: int = MAX_DISCUSSIONS,
+    include_internal: bool = False,
 ) -> list[OrgDiscussion]:
-    by_key: dict[tuple[str, int], OrgDiscussion] = {
-        (d.repo, d.number): d for d in discussions
-    }
+    by_key: dict[tuple[str, int], OrgDiscussion] = {}
+    for discussion in discussions:
+        if not include_internal and not is_public_discussion(discussion):
+            continue
+        by_key[(discussion.repo, discussion.number)] = discussion
     ordered = sorted(
         by_key.values(),
         key=lambda item: (
@@ -357,6 +373,11 @@ def render_block(
                 for issue in issues:
                     tags = " · ".join(f"`{lbl}`" for lbl in issue.labels)
                     suffix = f" · {tags}" if tags else ""
+                    if issue.architecture_gated:
+                        suffix += (
+                            " · **architecture-gated (`human:architecture`)** — "
+                            "maintainer decision required before claiming"
+                        )
                     title = sanitize_title(issue.title)
                     lines.append(
                         f"- [{issue.repo}#{issue.number} — {title}]({issue.html_url}){suffix}"
@@ -424,6 +445,11 @@ def render_block(
                 for issue in issues:
                     tags = " · ".join(f"`{lbl}`" for lbl in issue.labels)
                     suffix = f" · {tags}" if tags else ""
+                    if issue.architecture_gated:
+                        suffix += (
+                            " · **架构门控（`human:architecture`）** — "
+                            "需先由维护者裁决后方可认领"
+                        )
                     title = sanitize_title(issue.title)
                     lines.append(
                         f"- [{issue.repo}#{issue.number} — {title}]({issue.html_url}){suffix}"
@@ -534,6 +560,9 @@ def fetch_issues(offline: bool, repos: Sequence[str]) -> list[OrgIssue]:
                 normalized = normalize_labels(label_names)
                 if not normalized:
                     continue
+                architecture_gated = any(
+                    name.lower() == "human:architecture" for name in label_names
+                )
                 issues.append(
                     OrgIssue(
                         repo=repo,
@@ -542,6 +571,7 @@ def fetch_issues(offline: bool, repos: Sequence[str]) -> list[OrgIssue]:
                         html_url=str(item["html_url"]),
                         labels=normalized,
                         updated_at=str(item["updated_at"]),
+                        architecture_gated=architecture_gated,
                     )
                 )
             groups.append(issues)
@@ -587,6 +617,10 @@ def fetch_discussions(
                 if isinstance(category_obj, dict) and isinstance(category_obj.get("name"), str)
                 else ""
             )
+            if bool(node.get("locked", False)):
+                continue
+            if category_name in EXCLUDED_DISCUSSION_CATEGORIES:
+                continue
             num = int(node["number"])
             open_discussions.append(
                 OrgDiscussion(
@@ -597,6 +631,7 @@ def fetch_discussions(
                     category=category_name,
                     updated_at=str(node["updatedAt"]),
                     pinned=num in pinned_numbers,
+                    locked=bool(node.get("locked", False)),
                 )
             )
     return select_discussions(open_discussions)

@@ -5,10 +5,10 @@ Zero external runtime dependencies (Python 3.11+ standard library only):
 1. All Markdown files are non-empty, contain no broken relative links or empty
    link targets, and contain no obvious leftover placeholders.
 2. Bilingual profile/README.md and profile/README.zh-CN.md keep matching H2
-   section counts, single well-ordered AUTO markers, and all 4 core repo links.
-3. Every .github/workflows/*.yml declares explicit top-level permissions and
-   sets persist-credentials: false on actions/checkout (except org-sync.yml
-   which commits profile refreshes back to main).
+   section counts, single well-ordered AUTO markers, all 4 core repo links,
+   matching `fermix#NN` references and key ecosystem metrics.
+3. Community health files include a Simplified Chinese anchor, and every
+   .github/workflows/*.yml sets persist-credentials: false on actions/checkout.
 """
 
 from __future__ import annotations
@@ -39,13 +39,54 @@ STALE_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
-# Workflows that intentionally push commits back to main using GITHUB_TOKEN.
-PERSIST_CREDENTIALS_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        ".github/workflows/org-sync.yml",
-    }
+# Community health files that must expose a Simplified Chinese section anchor.
+ZH_ANCHOR_FILES: tuple[str, ...] = (
+    "CONTRIBUTING.md",
+    "SUPPORT.md",
+    "SECURITY.md",
+    "GOVERNANCE.md",
+    "TRADEMARK.md",
+    "CODE_OF_CONDUCT.md",
 )
-
+ZH_H2_RE = re.compile(r"(?m)^##\s+简体中文\s*$")
+FERMIX_REF_RE = re.compile(r"\bfermix#(\d+)\b")
+PROFILE_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "compiler versions",
+        re.compile(r"\bv\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?\b"),
+    ),
+    (
+        "ABI versions",
+        re.compile(r"ABI\s+v\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?"),
+    ),
+    (
+        "formal `.lean` module counts",
+        re.compile(
+            r"(?<!\d)(\d+)\s*`?\s*(?:个\s*)?(?:已验证\s*)?(?:verified\s+)?"
+            r"`?\.lean`?\s*(?:modules?|模块)"
+        ),
+    ),
+    (
+        "Stage-1 stdlib module counts",
+        re.compile(
+            r"(?<!\d)(\d+)\s*`?\s*(?:个\s*)?Stage-1\s*(?:stdlib|标准库)\s*(?:modules?|模块)"
+        ),
+    ),
+    (
+        "wheel counts",
+        re.compile(
+            r"(?<!\d)(\d+)\s*`?\s*(?:个\s*)?(?:已验证\s*)?(?:verified\s+)?"
+            r"(?:纯\s*Fermix\s*|pure-Fermix\s+)?(?:systems\s+)?(?:wheels|轮子)"
+        ),
+    ),
+    (
+        "kernel module counts",
+        re.compile(
+            r"(?<!\d)(\d+)\s*`?\s*(?:个\s*)?(?:(?:纯\s*Fermix|pure-Fermix)\s*)"
+            r"(?:内核\s*|kernel\s*)?(?:modules?|模块)"
+        ),
+    ),
+)
 PLACEHOLDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("TODO:", re.compile(r"(?<!public\s)\bTODO\s*:", re.IGNORECASE)),
     (
@@ -168,11 +209,42 @@ def check_profile_parity(root: Path = ROOT) -> list[str]:
             if pattern.search(text):
                 errors.append(f"{rel}: contains {label}")
 
+    en_refs = set(FERMIX_REF_RE.findall(en_text))
+    zh_refs = set(FERMIX_REF_RE.findall(zh_text))
+    if en_refs != zh_refs:
+        errors.append(
+            "profile/README.md and profile/README.zh-CN.md disagree on `fermix#NN` references "
+            f"(en={sorted(en_refs)}, zh={sorted(zh_refs)})"
+        )
+
+    for metric_label, pattern in PROFILE_METRIC_PATTERNS:
+        en_values = set(pattern.findall(en_text))
+        zh_values = set(pattern.findall(zh_text))
+        if en_values != zh_values:
+            errors.append(
+                f"profile/README.md and profile/README.zh-CN.md disagree on {metric_label} "
+                f"(en={sorted(en_values)}, zh={sorted(zh_values)})"
+            )
+
+    for rel in ZH_ANCHOR_FILES:
+        path = root / rel
+        if not path.is_file():
+            errors.append(f"Missing community health file: {rel}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        has_anchor = (
+            'id="简体中文"' in text
+            or "id='简体中文'" in text
+            or ZH_H2_RE.search(text) is not None
+        )
+        if not has_anchor:
+            errors.append(f"{rel}: missing Simplified Chinese section anchor (`简体中文`)")
+
     return errors
 
 
 def check_workflow_checkout_hygiene(root: Path = ROOT) -> list[str]:
-    """Verify actions/checkout steps set persist-credentials: false unless allowlisted."""
+    """Verify every actions/checkout step sets persist-credentials: false."""
     errors: list[str] = []
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
@@ -180,8 +252,6 @@ def check_workflow_checkout_hygiene(root: Path = ROOT) -> list[str]:
 
     for yml in sorted(wf_dir.glob("*.yml")):
         rel = yml.relative_to(root).as_posix()
-        if rel in PERSIST_CREDENTIALS_ALLOWLIST:
-            continue
         lines = yml.read_text(encoding="utf-8").splitlines()
         for idx, line in enumerate(lines):
             match = CHECKOUT_USES_RE.match(line)
