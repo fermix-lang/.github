@@ -180,6 +180,7 @@ class StopHookScheduleAndGateTests(unittest.TestCase):
             git_checker=lambda _r: [],
             github_checker=lambda _r: ["ignored in wrap_up"],
             local_gate_runner=lambda _r: ["ignored in wrap_up"],
+            ci_checker=lambda _r, _p: [],
         )
         self.assertEqual(clean, {})
 
@@ -187,6 +188,7 @@ class StopHookScheduleAndGateTests(unittest.TestCase):
             ROOT,
             now=t_wrap,
             git_checker=lambda _r: ["Git working tree has 1 uncommitted change(s)."],
+            ci_checker=lambda _r, _p: [],
         )
         self.assertEqual(dirty.get("decision"), "block")
         self.assertIn("uncommitted change", dirty.get("reason", ""))
@@ -199,6 +201,7 @@ class StopHookScheduleAndGateTests(unittest.TestCase):
             git_checker=lambda _r: [],
             github_checker=lambda _r: [],
             local_gate_runner=lambda _r: [],
+            ci_checker=lambda _r, _p: [],
         )
         self.assertEqual(clean, {})
 
@@ -208,12 +211,113 @@ class StopHookScheduleAndGateTests(unittest.TestCase):
             git_checker=lambda _r: ["Current branch has 1 unpushed commit(s)."],
             github_checker=lambda _r: ["Open PR #12 has 2 unchecked `- [ ]` task(s)."],
             local_gate_runner=lambda _r: ["Local gate `verify_docs` failed: broken link"],
+            ci_checker=lambda _r, _p: [],
         )
         self.assertEqual(blocked.get("decision"), "block")
         reason = blocked.get("reason", "")
         self.assertIn("PR #12", reason)
         self.assertIn("verify_docs", reason)
         self.assertIn("unpushed commit", reason)
+
+
+    def test_ci_watchman_blocks_failing_and_pending_checks_and_allows_green(self) -> None:
+        head_sha = "a" * 40
+        with (
+            mock.patch.object(guard, "_get_local_head_sha", return_value=head_sha),
+            mock.patch.object(
+                guard,
+                "_fetch_pr_ci_via_gh",
+                return_value={
+                    "number": 42,
+                    "state": "OPEN",
+                    "headRefOid": head_sha,
+                    "statusCheckRollup": [
+                        {"name": "Verify Wheels", "status": "COMPLETED", "conclusion": "FAILURE"},
+                        {"name": "Lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                    ],
+                },
+            ),
+        ):
+            blockers = guard.check_pr_ci_status(ROOT, block_on_pending=True, poll_budget_seconds=0)
+            self.assertEqual(len(blockers), 1)
+            self.assertIn("PR #42", blockers[0])
+            self.assertIn("Verify Wheels", blockers[0])
+
+        with (
+            mock.patch.object(guard, "_get_local_head_sha", return_value=head_sha),
+            mock.patch.object(
+                guard,
+                "_fetch_pr_ci_via_gh",
+                return_value={
+                    "number": 42,
+                    "state": "OPEN",
+                    "headRefOid": head_sha,
+                    "statusCheckRollup": [
+                        {"name": "QEMU Boot", "status": "IN_PROGRESS", "conclusion": ""},
+                    ],
+                },
+            ),
+        ):
+            self.assertEqual(
+                len(guard.check_pr_ci_status(ROOT, block_on_pending=True, poll_budget_seconds=0)),
+                1,
+            )
+            self.assertEqual(
+                guard.check_pr_ci_status(ROOT, block_on_pending=False, poll_budget_seconds=0),
+                [],
+            )
+
+        with (
+            mock.patch.object(guard, "_get_local_head_sha", return_value=head_sha),
+            mock.patch.object(
+                guard,
+                "_fetch_pr_ci_via_gh",
+                return_value={
+                    "number": 42,
+                    "state": "OPEN",
+                    "headRefOid": head_sha,
+                    "statusCheckRollup": [
+                        {"name": "Lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                        {"name": "Optional", "status": "COMPLETED", "conclusion": "SKIPPED"},
+                    ],
+                },
+            ),
+        ):
+            self.assertEqual(
+                guard.check_pr_ci_status(ROOT, block_on_pending=True, poll_budget_seconds=0),
+                [],
+            )
+
+    def test_ci_watchman_detects_head_mismatch_and_handles_skip_and_fail_open(self) -> None:
+        with (
+            mock.patch.object(guard, "_get_local_head_sha", return_value="a" * 40),
+            mock.patch.object(
+                guard,
+                "_fetch_pr_ci_via_gh",
+                return_value={
+                    "number": 7,
+                    "state": "OPEN",
+                    "headRefOid": "b" * 40,
+                    "statusCheckRollup": [],
+                },
+            ),
+        ):
+            blockers = guard.check_pr_ci_status(ROOT, block_on_pending=True, poll_budget_seconds=0)
+            self.assertEqual(len(blockers), 1)
+            self.assertIn("does not match local HEAD", blockers[0])
+
+        with (
+            mock.patch.object(guard, "_get_local_head_sha", return_value="a" * 40),
+            mock.patch.object(guard, "_fetch_pr_ci_via_gh", return_value=None),
+            mock.patch.object(guard, "_fetch_commit_ci_via_public_rest", return_value=None),
+        ):
+            self.assertEqual(
+                guard.check_pr_ci_status(ROOT, block_on_pending=True, poll_budget_seconds=0),
+                [],
+            )
+
+        with mock.patch.dict(os.environ, {"TRAE_HOOK_SKIP_CI": "1"}):
+            self.assertEqual(guard.check_pr_ci_status(ROOT, poll_budget_seconds=0), [])
 
     def test_local_gate_respects_skip_env(self) -> None:
         with mock.patch.dict(os.environ, {"TRAE_HOOK_SKIP_LOCAL_GATE": "1"}):
