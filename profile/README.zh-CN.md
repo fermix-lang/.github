@@ -59,7 +59,7 @@ flowchart LR
 
 - **Now — 已发布标签 `v1.0.0-beta.1`**：
   - 零 Rust 自举 Stage-1 `fermix` 编译器（`bootstrap/stage1/` 与逐字节 ISO C23 种子）及 `ABI 1.0.0-beta.1`（`"FMX1"` 不透明 VWT、`! E` 降级与 LP64/ILP32 验证）。
-  - Stage-1 原生泛型标准库容器（`stdlib_generic.fmx` 中的 `Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、多轨编译与标准输出（`--profile=hosted|freestanding|verify|audit`、`--c-std=c23|c99|c89`、`emit-lean` `fmx-lean-v2`、`emit-tv` `fmx-tv-v3`），以及嵌入式原语（`@checked_*`/`@saturating_*`/`@wrapping_*`、`@bitfield` + `@mmio`、有界循环 `loop(max = N)`）。
+  - Stage-1 原生泛型标准库容器（`stdlib_generic.fmx` 中的 `Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、多轨编译与标准输出（`--profile=hosted|freestanding|verify|audit`、`--c-std=c23|c99|c89`、`emit-lean` `fmx-lean-v1` 证明义务与 `fmx-lean-v2` 桥接元数据、`emit-tv` `fmx-tv-v3`），以及嵌入式原语（`@checked_*`/`@saturating_*`/`@wrapping_*`、`@bitfield` + `@mmio`、有界循环 `loop(max = N)`）。
   - 已验证的生态证明、用户态轮子与裸机内核模块实时数量统一见下方 SSOT 快照：[`fermix-formal`](https://github.com/fermix-lang/fermix-formal)（零 `sorry`、`nanoda` 复验）、[`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels)，以及 [`fermix-os`](https://github.com/fermix-lang/fermix-os) M0–M4（`ACPI/APIC SMP`、`VirtIO-blk`、`CapTable`、`Ring-3 ELF64`、`IsolationDomain` `"FMX1"` 驱动热升级、能力隔离 `VFS/FMXFS001` 与 Shell，支持 Ventoy 启动的 UEFI Live ISO、GOP 帧缓冲、xHCI HID 与 4P+4LPE 混合调度器；其中 `4P+4LPE` 路径另有 QEMU OVMF 对称回退验证覆盖）。
 - **Now — `v1.0.0-beta.1` 之后已合入 `main` 的进展**：
   - `fermix#160` 单调前缀协议见证表（PWT），推进 ABI `v1.0.0-beta.2` 加固。

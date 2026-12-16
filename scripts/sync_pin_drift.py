@@ -61,6 +61,8 @@ class ManifestPins:
     fermix_sha: str | None = None
     fermix_formal_sha: str | None = None
     org_github_sha: str | None = None
+    lean_obligation_schema: str | None = None
+    lean_bridge_schema: str | None = None
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,14 @@ def _pick_sha(mapping: dict[str, Any], keys: Sequence[str]) -> str | None:
     return None
 
 
+def _opt_str(mapping: dict[str, Any], key: str) -> str | None:
+    value = mapping.get(key)
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return None
+
+
 def parse_manifest(raw: dict[str, Any]) -> ManifestPins:
     """Parse `ssot/manifest.json` tolerating both flat and nested pin layouts."""
     raw_pins = raw.get("pins")
@@ -216,19 +226,40 @@ def parse_manifest(raw: dict[str, Any]) -> ManifestPins:
         or _repo_sha("fermix-formal")
     )
     org_github_sha = (
-        _pick_sha(pins, ("org_github", "org_github_sha", "github_workflow_sha", "dot_github_sha"))
-        or _pick_sha(raw, ("org_github_sha", "github_workflow_sha", "dot_github_sha"))
+        _pick_sha(
+            pins,
+            (
+                "org_github_workflow_sha",
+                "org_github",
+                "org_github_sha",
+                "github_workflow_sha",
+                "dot_github_sha",
+            ),
+        )
+        or _pick_sha(
+            raw,
+            (
+                "org_github_workflow_sha",
+                "org_github_sha",
+                "github_workflow_sha",
+                "dot_github_sha",
+            ),
+        )
         or _repo_sha(".github")
     )
 
-    compiler_ver = raw.get("compiler_version")
-    abi_ver = raw.get("abi_version")
+    legacy_lean_schema = _opt_str(raw, "lean_schema")
+    lean_obligation_schema = _opt_str(raw, "lean_obligation_schema") or legacy_lean_schema
+    lean_bridge_schema = _opt_str(raw, "lean_bridge_schema") or legacy_lean_schema
+
     return ManifestPins(
-        compiler_version=str(compiler_ver).strip() if isinstance(compiler_ver, str) else None,
-        abi_version=str(abi_ver).strip() if isinstance(abi_ver, str) else None,
+        compiler_version=_opt_str(raw, "compiler_version"),
+        abi_version=_opt_str(raw, "abi_version"),
         fermix_sha=fermix_sha,
         fermix_formal_sha=formal_sha,
         org_github_sha=org_github_sha,
+        lean_obligation_schema=lean_obligation_schema,
+        lean_bridge_schema=lean_bridge_schema,
     )
 
 
@@ -544,6 +575,8 @@ def build_offline_sample_snapshot(*, simulate_drift: bool = False) -> RepoPinSna
         fermix_sha=fermix_sha,
         fermix_formal_sha=formal_sha,
         org_github_sha=github_sha,
+        lean_obligation_schema="fmx-lean-v1",
+        lean_bridge_schema="fmx-lean-v2",
     )
     wf_pins = tuple(
         WorkflowPinRef(

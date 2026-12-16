@@ -5,7 +5,7 @@ This repository is the **organization control plane** for all 5 `fermix-lang` re
 ## 1. Control-Plane Redlines
 
 - **Protected Default Branch**: Never push directly to `main` (or `master`), never force-push (`git push --force`, `-f`, `--force-with-lease`), and never run `git reset --hard`. Work strictly on short-lived feature branches (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `agent/*`) and submit a PR.
-  - Only the scheduled `org-sync.yml` workflow (`github-actions[bot]`) is allowlisted to update `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks in `profile/README*.md` on `main`.
+  - The scheduled `org-sync.yml` workflow (`github-actions[bot]`) refreshes `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks in `profile/README*.md` by opening or updating a pull request from `chore/org-profile-sync` into `main` (compliant with Ruleset `29680569` `Protect main`).
 - **No Root `TODO.md`**: Never create a root `TODO.md` file. Track all work in GitHub Issues and Discussions.
 - **Protected Governance & Hook Files**: Do not modify `.trae/**`, `.github/workflows/**`, `scripts/verify_governance.py`, or `scripts/trae_hook_guard.py` unless the task explicitly authorizes a control-plane change and a human maintainer reviews the diff.
 - **Supply-Chain Hygiene**:
@@ -16,7 +16,7 @@ This repository is the **organization control plane** for all 5 `fermix-lang` re
 - **PR Metadata Contract**:
   - English Conventional Commit PR title (e.g. `feat(governance): ...`, `docs(profile): ...`).
   - Bilingual PR body with plain `## 简体中文` heading before `## Summary`, plus `## Verification` containing `- [x]` checkboxes.
-  - `feat`/`fix`/`perf` PRs must include a tracking reference (`Refs: #N`, `Fixes #N`, `Check: #N ...`, or `Tracking: none`).
+  - `feat`/`fix`/`perf` PRs must include a tracking reference (`Refs: #N`, `Refs fermix-lang/<repo>#N`, `Fixes #N`, `Check: #N ...`, or `Tracking: none`).
 
 ## 2. Org-Wide Doc Tavern SSOT
 
