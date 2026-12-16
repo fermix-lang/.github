@@ -36,6 +36,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/sync_roadmap_drift.py --check
 
+      - name: Audit cross-repo SSOT pin drift
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/sync_pin_drift.py --format markdown
+
       - name: Refresh auto-generated profile blocks
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

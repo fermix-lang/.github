@@ -25,6 +25,8 @@ AUTO_START = "<!-- AUTO:START -->"
 AUTO_END = "<!-- AUTO:END -->"
 CORE_REPOS: tuple[str, ...] = ("fermix", "fermix-formal", "fermix-wheels", "fermix-os")
 STALE_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("stale ABI v1.0.1 RC claim", re.compile(r"ABI\s+v1\.0\.1\s+RC|1\.0\.1-rc1")),
+    ("stale 20-wheel count", re.compile(r"\b20\s+pure-Fermix|20\s*个纯\s*Fermix")),
     ("stale 12-wheel count", re.compile(r"\b12\s+pure-Fermix|12\s*个纯\s*Fermix")),
     ("stale 7+ wheel count", re.compile(r"\b7\+\s+real-world\s+systems\s+wheels")),
     ("stale M0-M2 fermix-os summary", re.compile(r"\(M0[–-]M2[:：]")),
