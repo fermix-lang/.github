@@ -254,6 +254,35 @@ class VerifyGovernanceTests(unittest.TestCase):
         self.assertEqual(gov.check_actions_sha_pinning(ROOT), [])
         self.assertEqual(gov.check_brand_hygiene(ROOT), [])
 
+    def test_required_files_includes_control_plane_assets(self) -> None:
+        expected = {
+            "AGENTS.md",
+            "governance/doc-tavern/README.md",
+            "governance/doc-tavern/SOP.md",
+            "governance/doc-tavern/DOMAIN_PLUGINS.md",
+            "governance/doc-tavern/RUBRIC.md",
+            "governance/doc-tavern/personas/00_dispatch_router.md",
+            "governance/doc-tavern/personas/08_cicd_test_entropy_critic.md",
+            "scripts/trae_hook_guard.py",
+            ".github/workflows/_reusable-release.yml",
+        }
+        self.assertTrue(expected.issubset(set(gov.REQUIRED_FILES)))
+
+    def test_validate_trae_hooks_respects_require_present_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertEqual(gov.validate_trae_hooks(root, require_present=False), [])
+            errors = gov.validate_trae_hooks(root, require_present=True)
+            self.assertEqual(len(errors), 1)
+            self.assertIn(".trae/hooks.json", errors[0])
+
+    def test_org_sync_workflow_uses_pr_flow_instead_of_direct_main_push(self) -> None:
+        wf = (ROOT / ".github" / "workflows" / "org-sync.yml").read_text(encoding="utf-8")
+        self.assertIn("pull-requests: write", wf)
+        self.assertIn("chore/org-profile-sync", wf)
+        self.assertIn("gh pr create", wf)
+        self.assertNotIn("[skip ci]", wf)
+
     def test_notify_org_sync_workflow_enforces_least_privilege_contract(self) -> None:
         wf = (ROOT / ".github" / "workflows" / "notify-org-sync.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_call:", wf)
@@ -266,6 +295,34 @@ class VerifyGovernanceTests(unittest.TestCase):
         body = "## 简体中文\n\n摘要\n\n## Summary\n\nSummary.\n\n## Verification\n\n- [x] Tested\n"
         errors = gov.check_pr_metadata("docs(profile): update roadmap", body, "3y3y3y-huaiji")
         self.assertEqual(errors, [])
+
+    def test_pr_metadata_accepts_cross_repo_tracking_shorthand(self) -> None:
+        for ref in (
+            "Refs fermix-lang/fermix#123",
+            "Refs: fermix-lang/fermix#123",
+            "Closes fermix-lang/fermix#123",
+            "Fixes fermix-lang/.github#24",
+            "Part of fermix-lang/fermix-os#45",
+            "Relates to fermix-lang/fermix-formal#7",
+            "(fermix-lang/fermix#123)",
+        ):
+            body = (
+                "## 简体中文\n\n摘要\n\n## Summary\n\n"
+                f"Cross-repo fix ({ref}).\n\n## Verification\n\n- [x] Tested\n"
+            )
+            errors = gov.check_pr_metadata(
+                "fix(governance): tighten tracking refs", body, "3y3y3y-huaiji"
+            )
+            self.assertEqual(errors, [], f"expected acceptance for {ref!r}")
+
+        bad_body = (
+            "## 简体中文\n\n摘要\n\n## Summary\n\n"
+            "Refs other-org/fermix#123\n\n## Verification\n\n- [x] Tested\n"
+        )
+        bad_errors = gov.check_pr_metadata(
+            "fix(governance): tighten tracking refs", bad_body, "3y3y3y-huaiji"
+        )
+        self.assertTrue(any("tracking Issue" in err for err in bad_errors), bad_errors)
 
     def test_pr_metadata_rejects_collapsed_details_zh_heading(self) -> None:
         body = (
@@ -335,8 +392,6 @@ class VerifyGovernanceTests(unittest.TestCase):
             errors = gov.check_actions_sha_pinning(root)
             self.assertEqual(len(errors), 2)
 
-
-
     def test_render_block_includes_ecosystem_ssot_metrics(self) -> None:
         en = sync.render_block("en", issues=[], discussions=[], metrics=sync.SAMPLE_METRICS)
         zh = sync.render_block("zh", issues=[], discussions=[], metrics=sync.SAMPLE_METRICS)
@@ -379,9 +434,6 @@ class VerifyGovernanceTests(unittest.TestCase):
             self.assertTrue(any("stale 12-wheel count" in e for e in errors))
             self.assertTrue(any("stale M0-M2 fermix-os summary" in e for e in errors))
             self.assertTrue(any("stale Next Stage-1 generic containers" in e for e in errors))
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class OrgWorkflowSupplyChainGateTests(unittest.TestCase):
@@ -432,3 +484,7 @@ class OrgWorkflowSupplyChainGateTests(unittest.TestCase):
         )
         self.assertEqual(offline_errors, [])
         self.assertEqual(len(offline_warnings), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

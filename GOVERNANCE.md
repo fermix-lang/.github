@@ -11,7 +11,7 @@
 - **Lead Maintainer (BDFL)**: Holds organization administration, repository lifecycle management, release publishing, and final merge authority across all `fermix-lang` repositories.
 - **Contributors**: Anyone opening issues, reporting minimal compiler reproductions discovered while building real wheels, improving docs/specs, or submitting pull requests.
 - **Automation & AI Agents**: Agents operate strictly on short-lived branches (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `agent/*`), must pass all deterministic CI gates, and **never** push directly to protected default branches (`main`) or self-merge pull requests.
-  - **Allowlisted machine-sync exception (`fermix-lang/.github` only)**: Only the scheduled `github-actions[bot]` workflow `org-sync.yml` (updating solely the `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks in `profile/README*.md`) is permitted to commit directly to `fermix-lang/.github`'s `main` branch. All script, workflow, and governance changes still require pull requests.
+  - **Automated profile sync (`fermix-lang/.github` only)**: The scheduled `github-actions[bot]` workflow `org-sync.yml` refreshes only the `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks in `profile/README*.md` by opening or updating a pull request from `chore/org-profile-sync` into `main` (compliant with Ruleset `29680569` `Protect main`). All script, workflow, and governance changes also require pull requests.
 
 ### Evolving Toward Multi-Maintainer Governance
 
@@ -45,7 +45,7 @@ As external contributors become regular maintainers of the compiler, standard li
 - **核心维护者（BDFL）**：掌握组织管理、仓库治理、版本发布及所有 PR 的最终合入决策权。
 - **社区贡献者**：通过提交 Issue、反馈造轮子时发现的编译器最小复现、完善语言规范或提交 PR 参与共建。
 - **自动化与 AI Agent**：仅可在独立分支（`feat/*`、`fix/*`、`docs/*`、`chore/*`、`agent/*`）工作，必须通过全部确定性 CI 门禁，**严禁直推受保护默认分支（`main`）或擅自合入 PR**。
-  - **机器定时同步白名单例外（仅限 `fermix-lang/.github`）**：仅允许 `github-actions[bot]` 通过定时工作流 `org-sync.yml`（仅更新 `profile/README*.md` 的 `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` 托管区块）直接向 `fermix-lang/.github` 的 `main` 提交；任何脚本、工作流或治理文档修改仍必须走 PR。
+  - **门面自动同步工作流（仅限 `fermix-lang/.github`）**：定时工作流 `org-sync.yml`（`github-actions[bot]`）仅刷新 `profile/README*.md` 的 `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` 托管区块，并通过 `chore/org-profile-sync` 分支自动创建或更新合入 `main` 的 PR（遵循 `Protect main` Ruleset `29680569`，不再直推 `main`）；任何脚本、工作流或治理文档修改同样必须走 PR。
 
 随着稳定贡献者成长，未来可通过仓库级细粒度权限逐步授权子系统或独立轮子仓库维护者，同时保持组织管理与发布级 Secrets 的最小化隔离。
 

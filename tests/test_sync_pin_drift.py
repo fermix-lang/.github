@@ -73,6 +73,8 @@ class SyncPinDriftParsersTests(unittest.TestCase):
             {
                 "compiler_version": "v1.0.0-beta.1",
                 "abi_version": "1.0.0-beta.1",
+                "lean_obligation_schema": "fmx-lean-v1",
+                "lean_bridge_schema": "fmx-lean-v2",
                 "pins": {
                     "fermix_sha": SHA_A,
                     "fermix_formal_sha": SHA_B,
@@ -85,19 +87,41 @@ class SyncPinDriftParsersTests(unittest.TestCase):
         self.assertEqual(nested.fermix_sha, SHA_A)
         self.assertEqual(nested.fermix_formal_sha, SHA_B)
         self.assertEqual(nested.org_github_sha, SHA_C)
+        self.assertEqual(nested.lean_obligation_schema, "fmx-lean-v1")
+        self.assertEqual(nested.lean_bridge_schema, "fmx-lean-v2")
 
         repos_layout = pin_drift.parse_manifest(
             {
+                "lean_schema": "fmx-lean-v2",
                 "repos": {
                     "fermix": {"sha": SHA_A},
                     "fermix-formal": {"commit": SHA_B},
                     ".github": SHA_C,
-                }
+                },
             }
         )
         self.assertEqual(repos_layout.fermix_sha, SHA_A)
         self.assertEqual(repos_layout.fermix_formal_sha, SHA_B)
         self.assertEqual(repos_layout.org_github_sha, SHA_C)
+        self.assertEqual(repos_layout.lean_obligation_schema, "fmx-lean-v2")
+        self.assertEqual(repos_layout.lean_bridge_schema, "fmx-lean-v2")
+
+    def test_parse_manifest_extracts_org_github_workflow_sha_key(self) -> None:
+        nested = pin_drift.parse_manifest(
+            {
+                "compiler_version": "1.0.0-beta.1",
+                "abi_version": "1.0.0-beta.1",
+                "pins": {
+                    "fermix_formal_sha": SHA_B,
+                    "org_github_workflow_sha": SHA_C,
+                },
+            }
+        )
+        self.assertEqual(nested.fermix_formal_sha, SHA_B)
+        self.assertEqual(nested.org_github_sha, SHA_C)
+
+        flat = pin_drift.parse_manifest({"org_github_workflow_sha": SHA_C})
+        self.assertEqual(flat.org_github_sha, SHA_C)
 
 
 class SyncPinDriftAuditTests(unittest.TestCase):
@@ -110,6 +134,65 @@ class SyncPinDriftAuditTests(unittest.TestCase):
         self.assertEqual(parsed["status"], "clean")
         self.assertEqual(parsed["drift_count"], 0)
         self.assertIn("CLEAN", report.to_markdown())
+
+    def test_detects_drift_from_manifest_org_github_workflow_sha(self) -> None:
+        manifest = pin_drift.parse_manifest(
+            {
+                "pins": {
+                    "fermix_formal_sha": SHA_B,
+                    "org_github_workflow_sha": SHA_C,
+                }
+            }
+        )
+        trailing_snapshot = pin_drift.RepoPinSnapshot(
+            fermix_main_sha=SHA_A,
+            fermix_formal_main_sha=SHA_B,
+            org_github_main_sha=None,
+            manifest=manifest,
+            toolchain_refs={"fermix-wheels": SHA_A, "fermix-os": SHA_A},
+            fermix_formal_sha_in_fermix=SHA_B,
+            workflow_pins=(
+                pin_drift.WorkflowPinRef(
+                    repo="fermix",
+                    workflow="pr-governance.yml",
+                    target="fermix-lang/.github/.github/workflows/pr-governance.yml",
+                    sha=SHA_STALE,
+                    line=15,
+                ),
+            ),
+        )
+        drift_report = pin_drift.audit_pin_drift(
+            trailing_snapshot, manifest_source="fermix/ssot/manifest.json"
+        )
+        self.assertTrue(drift_report.has_drift)
+        self.assertEqual(drift_report.expected_workflow_sha, SHA_C)
+        self.assertEqual(len(drift_report.findings), 1)
+        self.assertEqual(drift_report.findings[0].category, "workflow-pin")
+        self.assertEqual(drift_report.findings[0].expected, SHA_C)
+        self.assertEqual(drift_report.findings[0].actual, SHA_STALE)
+
+        aligned_snapshot = pin_drift.RepoPinSnapshot(
+            fermix_main_sha=SHA_A,
+            fermix_formal_main_sha=SHA_B,
+            org_github_main_sha=None,
+            manifest=manifest,
+            toolchain_refs={"fermix-wheels": SHA_A, "fermix-os": SHA_A},
+            fermix_formal_sha_in_fermix=SHA_B,
+            workflow_pins=(
+                pin_drift.WorkflowPinRef(
+                    repo="fermix",
+                    workflow="pr-governance.yml",
+                    target="fermix-lang/.github/.github/workflows/pr-governance.yml",
+                    sha=SHA_C,
+                    line=15,
+                ),
+            ),
+        )
+        clean_report = pin_drift.audit_pin_drift(
+            aligned_snapshot, manifest_source="fermix/ssot/manifest.json"
+        )
+        self.assertFalse(clean_report.has_drift)
+        self.assertEqual(clean_report.expected_workflow_sha, SHA_C)
 
     def test_detects_toolchain_formal_and_workflow_drift(self) -> None:
         snapshot = pin_drift.RepoPinSnapshot(
@@ -211,7 +294,7 @@ class SyncPinDriftAuditTests(unittest.TestCase):
                         "pins": {
                             "fermix_sha": SHA_STALE,
                             "fermix_formal_sha": SHA_STALE,
-                            "org_github_sha": SHA_STALE,
+                            "org_github_workflow_sha": SHA_STALE,
                         }
                     }
                 ),

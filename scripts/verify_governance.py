@@ -17,6 +17,7 @@ REQUIRED_FILES: tuple[str, ...] = (
     "LICENSE",
     "LICENSE-MULAN",
     "README.md",
+    "AGENTS.md",
     "GOVERNANCE.md",
     "CONTRIBUTING.md",
     "CODE_OF_CONDUCT.md",
@@ -28,14 +29,29 @@ REQUIRED_FILES: tuple[str, ...] = (
     ".gitattributes",
     "profile/README.md",
     "profile/README.zh-CN.md",
+    "governance/doc-tavern/README.md",
+    "governance/doc-tavern/SOP.md",
+    "governance/doc-tavern/DOMAIN_PLUGINS.md",
+    "governance/doc-tavern/RUBRIC.md",
+    "governance/doc-tavern/personas/00_dispatch_router.md",
+    "governance/doc-tavern/personas/01_tavern_keeper.md",
+    "governance/doc-tavern/personas/02_novice_reader.md",
+    "governance/doc-tavern/personas/03_systems_veteran.md",
+    "governance/doc-tavern/personas/04_rust_integrator.md",
+    "governance/doc-tavern/personas/05_hn_red_team.md",
+    "governance/doc-tavern/personas/06_meta_governance_critic.md",
+    "governance/doc-tavern/personas/07_fact_checker.md",
+    "governance/doc-tavern/personas/08_cicd_test_entropy_critic.md",
     "scripts/sync_org_profile.py",
     "scripts/sync_issue_checklist.py",
     "scripts/sync_roadmap_drift.py",
     "scripts/sync_pin_drift.py",
     "scripts/pr_refresh_policy.py",
+    "scripts/trae_hook_guard.py",
     "scripts/verify_docs.py",
     "scripts/verify_governance.py",
     ".github/actions/actionlint/action.yml",
+    ".github/workflows/_reusable-release.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/ci-refresh-open-prs.yml",
     ".github/workflows/org-sync.yml",
@@ -76,9 +92,10 @@ CONVENTIONAL_TITLE_RE = re.compile(
 TRACKING_REQUIRED_TYPES: frozenset[str] = frozenset({"feat", "fix", "perf"})
 TRACKING_REF_RE = re.compile(
     r"(?im)(?:"
-    r"\b(?:Refs|Ref|Part\s+of|Closes|Close|Fixes|Fix|Relates\s+to)\s*:?\s*#\d+\b"
+    r"\b(?:Refs|Ref|Part\s+of|Closes|Close|Fixes|Fix|Relates\s+to)\s*:?\s*"
+    r"(?:fermix-lang/[A-Za-z0-9_.-]+)?#\d+\b"
     r"|^\s*(?:Check|Done|Checklist)\s*:\s*.+$"
-    r"|\(#\d+\)"
+    r"|\((?:fermix-lang/[A-Za-z0-9_.-]+)?#\d+\)"
     r"|https://github\.com/fermix-lang/[A-Za-z0-9_.-]+/(?:issues|discussions)/\d+"
     r"|^\s*Tracking\s*:\s*none\b"
     r")"
@@ -308,13 +325,19 @@ def check_actions_sha_pinning(
     return errors
 
 
-def validate_trae_hooks(repo_root: Path = ROOT) -> list[str]:
-    """Validate `.trae/hooks.json` schema when present in a repository."""
+def validate_trae_hooks(
+    repo_root: Path = ROOT,
+    *,
+    require_present: bool = False,
+) -> list[str]:
+    """Validate `.trae/hooks.json` schema when present (or required in full CI checkouts)."""
     hooks_path = repo_root / ".trae" / "hooks.json"
+    rel = ".trae/hooks.json"
     if not hooks_path.is_file():
+        if require_present:
+            return [f"{rel}: missing required Trae hook configuration in full CI checkout"]
         return []
 
-    rel = ".trae/hooks.json"
     try:
         data = json.loads(hooks_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -425,8 +448,8 @@ def check_pr_metadata(pr_title: str, pr_body: str, pr_author: str = "") -> list[
             if not TRACKING_REF_RE.search(combined):
                 errors.append(
                     "PRs with type `feat`, `fix`, or `perf` must reference a tracking Issue "
-                    "(e.g. `Refs: #123`, `Fixes #123`, `Check: #123 keyword`) or explicitly "
-                    "declare `Tracking: none`."
+                    "(e.g. `Refs: #123`, `Refs fermix-lang/fermix#123`, `Fixes #123`, "
+                    "`Check: #123 keyword`) or explicitly declare `Tracking: none`."
                 )
     return errors
 
@@ -453,7 +476,9 @@ def main() -> int:
         all_errors.extend(check_profile_markers())
         all_errors.extend(check_actions_sha_pinning())
         all_errors.extend(check_brand_hygiene())
-        all_errors.extend(validate_trae_hooks())
+        all_errors.extend(
+            validate_trae_hooks(require_present=os.environ.get("GITHUB_ACTIONS") == "true")
+        )
     if check_pr:
         all_errors.extend(
             check_pr_metadata(
