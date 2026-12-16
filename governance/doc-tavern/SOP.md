@@ -35,7 +35,7 @@
 ### 四、标准楼层结构
 
 - **主楼（Floor 0 · 开题与路由派单）**：审计目标、基线 commit SHA、执行模式（`Dynamic Routing` 或 `Full-House`）、Diátaxis 象限/审计范围、前置路由专家《派单清单》（激活角色/挂载的 Domain Plugin vs 轮休角色及理由）。
-- **盲审楼层（并行独立盲审，按本次激活名单依序上楼）**：
+- **盲审楼层（严格独立上下文盲审：1 角色 = 1 独立子代理/会话，严禁在同一对话或单个子代理内分身变脸兼任多个刺头；各席位提交盲审前互不可见彼此草稿，按本次激活名单依序上楼）**：
   - 底座通用刺头（`02` 大二小白、`03` C/C++ 老炮、`04` Rust 工程师、`05` HN 红队、`06` 元治理刺头、`08` CI/CD 与测试熵减治理官）
   - 仓库专属领域插件刺头（见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）
 - **事实核查楼（`07_fact_checker · 证据裁定`）**：逐条对照源码、CI 配置、CLI 实测与 Open/Closed Issue，对所有争议打标签：`[已验证事实]` / `[未落地承诺]` / `[文档漂移]` / `[过度宣传]` / `[已实证熵增]`。
@@ -56,7 +56,7 @@ Hosted in `fermix-lang/.github/governance/doc-tavern/SOP.md`, this SOP is the si
    - **Roundtable / Human (`human:architecture`)**: Owns architecture, language/ABI contracts, cross-repo boundaries, and governance policy decisions.
    - **Trae Cloud Agents (`2 accounts × 2 agents = 4 lanes`: `lane:agent-1`..`lane:agent-4`)**: Claim only spec-locked `agent:ready` tasks (preferring `track:no-seed`), acquire a claim lock by applying `lane:agent-N` + `status:in-progress` before coding, and swap to `status:blocked` with a concrete blocker note whenever blocked—never weakening `.trae/**`, workflows, or governance scripts.
 4. **Four-Phase Review Flow**:
-   - **Phase 1 — Blind Critique**: Activated critics review independently with zero generic praise and at least 3 concrete, path/line-anchored defects each.
+   - **Phase 1 — Blind Critique (Strict 1-Persona-Per-Context Isolation)**: Every activated critic MUST run in its own isolated context / dedicated subagent (1 persona = 1 subagent, launched in parallel). Never bundle multiple critics into a single subagent or let one model switch hats across personas in the same conversation. Critics review blindly (zero visibility into other critics' drafts) with zero generic praise and at least 3 concrete, path/line-anchored defects each.
    - **Phase 2 — Evidence Tagging**: `07_fact_checker` verifies every contested claim against live repo files, CI configs, CLI output, and Issue state (`[Verified Fact]`, `[Unshipped Promise]`, `[Doc Drift]`, `[Overclaim]`, `[Verified Bloat]`).
    - **Phase 3 — Roundtable Verdict & Ledgers**: `01_tavern_keeper` issues rewrite directives, the Proven Boundary vs. Planned Roadmap ledger, a Delete / Merge / Fold ledger (whenever Persona `08` is active), and follow-up tracking Issues classified into `human:architecture` vs. `agent:ready`.
    - **Phase 4 — Grounded Execution & Rubric Gate**: Link the tracking Issue and fix PR, pass `RUBRIC.md` (`>= 4/5` on all applicable dimensions, zero Fact-Checker vetoes), and leave the thread locked as a permanent audit record.
