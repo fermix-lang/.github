@@ -11,7 +11,7 @@ This repository is the **organization control plane** for all 5 `fermix-lang` re
 - **Supply-Chain Hygiene**:
   - Pin every third-party GitHub Action to a 40-char (SHA-1) or 64-char (SHA-256) commit SHA.
   - Declare explicit top-level `permissions:` and per-job `timeout-minutes:`.
-  - Set `persist-credentials: false` on `actions/checkout` steps (except the allowlisted `org-sync.yml`).
+  - Set `persist-credentials: false` on every `actions/checkout` step.
   - Never use `pull_request_target`.
 - **PR Metadata Contract**:
   - English Conventional Commit PR title (e.g. `feat(governance): ...`, `docs(profile): ...`).
@@ -24,6 +24,7 @@ Documentation, governance, and CI/test entropy reviews across all 5 `fermix-lang
 
 - Overview & Personas: [`governance/doc-tavern/README.md`](governance/doc-tavern/README.md)
 - Review & Collaboration SOP: [`governance/doc-tavern/SOP.md`](governance/doc-tavern/SOP.md)
+- Domain Plugins & Two-Layer Roundtable: [`governance/doc-tavern/DOMAIN_PLUGINS.md`](governance/doc-tavern/DOMAIN_PLUGINS.md)
 - Scoring Rubric & Veto Rules: [`governance/doc-tavern/RUBRIC.md`](governance/doc-tavern/RUBRIC.md)
 
 Default review mode is **Dynamic Routing Mode** (`00_dispatch_router` activates 2–4 relevant critics + mandatory `07_fact_checker` and `01_tavern_keeper`). **Full-House Mode** is triggered only by explicit owner command.
@@ -46,8 +47,12 @@ python3 -m unittest discover -s tests -v
 python3 scripts/verify_docs.py
 python3 scripts/verify_governance.py
 python3 scripts/verify_governance.py --check-workflows .
+python3 scripts/sync_pin_drift.py --format markdown
 ruff check scripts tests
+mypy scripts tests
 ```
+
+If you prefer `uv`-managed tool isolation, run the lint/type checks via `uv run --with ruff ruff check scripts tests` and `uv run --with mypy mypy scripts tests`.
 
 Optional offline sync dry-runs when modifying profile or roadmap scripts:
 

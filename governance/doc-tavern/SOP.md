@@ -6,7 +6,7 @@
 
 ### 一、GitHub Discussions 公开思维链通道规范
 
-1. 在对应仓库 Discussions 中使用专用 **Announcement** 格式分类（`Doc Tavern (文档酒馆)`，仅维护者可新建主题）。
+1. 统一在 [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) 使用专用 **Announcement** 格式分类（`Doc Tavern (文档酒馆)`，仅维护者可新建主题）；`fermix-lang/.github` 与 `fermix-lang/fermix-formal` 不单独开设 Discussion，统一借道该频道归档。
 2. 开题发布主楼后，**立即锁定（Lock）该 Discussion**。锁定后外部访客完全公开只读，仅具备 `Write` / `Maintain` / `Admin` 权限的维护者与 AI 助理账号可继续追加辩论楼层。
 3. 每次聚焦 1 个明确审计目标（1 份/组中英文配对文档，或 1 项专项治理主题如 CI/CD 与测试熵减），正文保持干净克制，仅在页尾附一条指向对应酒馆 Discussion 的审计溯源链接。
 
@@ -14,7 +14,7 @@
 
 - **动态路由模式（Dynamic Routing，默认）**：
   - 由 **`00_dispatch_router`（前置路由专家）** 在主楼（Floor 0）先扫描目标仓库、改动文件与 Diátaxis 象限，输出《派单清单》（明确写清激活角色、轮休角色与理由）。
-  - 采用 **精简双层圆桌架构**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）：对单仓 `human:architecture` 议题自动挂载 **Base（Router + `07_fact_checker`）+ 1–2 位目标仓库 Domain Plugin 刺头**，将单次聚焦评审总声部控制在 **3–4 位**；`07_fact_checker` 与 `01_tavern_keeper` 永远必选，不可轮休。
+  - 采用 **精简双层圆桌架构**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）：对单仓 `human:architecture` 议题自动挂载 **1 套组织级底座（`00_dispatch_router` + 必选 `07_fact_checker`）+ 1–2 位目标仓库 Domain Plugin 刺头**，单次聚焦评审发声批评角色封顶 **3–4 位（含必选事实核查官）**，由 `01_tavern_keeper` 统一裁决收口；`07_fact_checker` 与 `01_tavern_keeper` 永远必选，不可轮休。
 - **全量模式（Full-House，仅维护者显式触发）**：
   - 仅在 **重大版本发布前** 或 **跨仓架构变更** 时，由仓库维护者明确下令开启。
   - 跳过路由裁切，强制并行激活全部通用盲审角色（`02`–`06` + `08`）及对应仓库领域插件。
@@ -24,13 +24,8 @@
 - **决策层（Roundtable / Human · `human:architecture`）**：
   - 所有涉及语言语义、ABI、跨仓契约、安全红线或控制面门禁的裁决必须经维护者与酒馆圆桌拍板，对应 Issue 标注 `human:architecture`。
   - 圆桌终审拆解出的可执行子任务必须附带确定性验收命令与文件边界，方能标注 `agent:ready`。
-- **执行层（Trae Cloud Agents · `2 accounts × 2 agents = 4 lanes`）**：
-  - 组织在 2 个账号 × 2 个并发 Agent 上运行 4 条并行执行泳道：`lane:agent-1`、`lane:agent-2`、`lane:agent-3`、`lane:agent-4`。
-  - **选单优先级**：仅认领带 `agent:ready` 且未挂 `status:in-progress` / `status:blocked` / `human:architecture` 的任务，优先选择 `track:no-seed`（不耦合历史 C23 种子代码的纯自举/文档/轮子/形式化/控制面任务）。
-  - **认领与阻塞锁**：
-    1. 开始前在同一操作中加贴 `lane:agent-N` + `status:in-progress` 并留言声明分支名，避免多泳道撞车。
-    2. 执行中若遇到未定义架构决策、上游依赖缺失或门禁冲突，立即移除 `status:in-progress`、加贴 `status:blocked` 并在 Issue 留言给出复现与阻塞点，交回 `human:architecture` 裁决。
-    3. 严禁修改 `.trae/**`、`.github/workflows/**`、`scripts/verify_governance.py` 或 `scripts/trae_hook_guard.py` 绕过本地或 CI 门禁。
+- **执行层（Trae Cloud Agents · 4 条并行泳道）**：
+  - 选单优先级、认领锁（`lane:agent-N` + `status:in-progress`）、阻塞交接（`status:blocked`）与受保护文件红线统一以 [`AGENTS.md` 第 3 节](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol) 为单一真源，本文仅保留指向链接。
 
 ### 四、标准楼层结构
 
@@ -48,13 +43,13 @@
 
 Hosted in `fermix-lang/.github/governance/doc-tavern/SOP.md`, this SOP is the single authoritative governance protocol for all 5 `fermix-lang` repositories (`.github`, `fermix`, `fermix-formal`, `fermix-wheels`, and `fermix-os`).
 
-1. **Public Read-Only Debate Channel**: Open one thread per audit target in the `Doc Tavern (文档酒馆)` Announcement category and **lock it immediately** so external readers have transparent read-only access while maintainers and authorized assistant accounts post structured debate floors.
+1. **Public Read-Only Debate Channel**: Open one thread per audit target in the `Doc Tavern (文档酒馆)` Announcement category under [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) (`.github` and `fermix-formal` share this host channel) and **lock it immediately** so external readers have transparent read-only access while maintainers and authorized assistant accounts post structured debate floors.
 2. **Dual Dispatch Modes & Domain Plugins (Floor 0)**:
-   - **Dynamic Routing Mode (Default)**: `00_dispatch_router` inspects the target repo/diff and publishes a Dispatch Manifest using the lean two-layer architecture in [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md): single-repo `human:architecture` issues mount **Base (Router + `07_fact_checker`) + 1–2 Repo Domain Plugin critics**, capping each focused session at **3–4 voices total**; `07_fact_checker` and `01_tavern_keeper` are always mandatory.
+   - **Dynamic Routing Mode (Default)**: `00_dispatch_router` inspects the target repo/diff and publishes a Dispatch Manifest using the lean two-layer architecture in [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md): single-repo `human:architecture` issues mount **1 org-wide base (`00_dispatch_router` + mandatory `07_fact_checker`) + 1–2 Repo Domain Plugin critics**, capping each focused review at **3–4 speaking critic voices (including the mandatory Fact-Checker)** and synthesizing via `01_tavern_keeper`; `07_fact_checker` and `01_tavern_keeper` are always mandatory.
    - **Full-House Mode (Owner-Triggered Only)**: Activated solely on explicit owner command for **major releases** or **cross-repo architecture shifts**, running all 6 base critics (`02`–`06` + `08`) plus relevant repo plugins concurrently.
 3. **Dual-Layer Split & 4-Lane Trae Cloud Execution**:
    - **Roundtable / Human (`human:architecture`)**: Owns architecture, language/ABI contracts, cross-repo boundaries, and governance policy decisions.
-   - **Trae Cloud Agents (`2 accounts × 2 agents = 4 lanes`: `lane:agent-1`..`lane:agent-4`)**: Claim only spec-locked `agent:ready` tasks (preferring `track:no-seed`), acquire a claim lock by applying `lane:agent-N` + `status:in-progress` before coding, and swap to `status:blocked` with a concrete blocker note whenever blocked—never weakening `.trae/**`, workflows, or governance scripts.
+   - **Trae Cloud Agents (4 lanes: `lane:agent-1`..`lane:agent-4`)**: Execution-layer single source is [`AGENTS.md` Section 3](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol).
 4. **Four-Phase Review Flow**:
    - **Phase 1 — Blind Critique (Strict 1-Persona-Per-Context Isolation)**: Every activated critic MUST run in its own isolated context / dedicated subagent (1 persona = 1 subagent, launched in parallel). Never bundle multiple critics into a single subagent or let one model switch hats across personas in the same conversation. Critics review blindly (zero visibility into other critics' drafts) with zero generic praise and at least 3 concrete, path/line-anchored defects each.
    - **Phase 2 — Evidence Tagging**: `07_fact_checker` verifies every contested claim against live repo files, CI configs, CLI output, and Issue state (`[Verified Fact]`, `[Unshipped Promise]`, `[Doc Drift]`, `[Overclaim]`, `[Verified Bloat]`).

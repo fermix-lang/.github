@@ -1,5 +1,8 @@
 # fermix-lang / `.github`
 
+> **Looking for the Fermix language, compiler, or quick start? → [fermix-lang/fermix](https://github.com/fermix-lang/fermix)**  
+> **想快速上手 Fermix 语言与编译器？→ [fermix-lang/fermix](https://github.com/fermix-lang/fermix)（见其 README 的 Quick Start）**
+
 Organization control plane for **[fermix-lang](https://github.com/fermix-lang)** — bilingual organization landing pages, org-wide community health defaults, reusable governance workflows, and live-signal profile sync automation.
 
 ## Contents
@@ -7,12 +10,15 @@ Organization control plane for **[fermix-lang](https://github.com/fermix-lang)**
 | Path | Purpose |
 | --- | --- |
 | [`profile/README.md`](profile/README.md) · [`profile/README.zh-CN.md`](profile/README.zh-CN.md) | Bilingual organization landing page with synced Discussions & Help-Wanted Issue signals across all 4 core repositories |
+| [`AGENTS.md`](AGENTS.md) | Control-plane redlines, Doc Tavern SSOT entry points, 4-lane claiming protocol, and local verification commands |
 | [`GOVERNANCE.md`](GOVERNANCE.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SECURITY.md`](SECURITY.md) · [`SUPPORT.md`](SUPPORT.md) · [`TRADEMARK.md`](TRADEMARK.md) | Organization-wide community health and governance defaults inherited across `fermix-lang` repositories |
+| [`governance/doc-tavern/`](governance/doc-tavern/) | Org-wide Doc Tavern SSOT (`README.md`, `SOP.md`, `DOMAIN_PLUGINS.md`, `RUBRIC.md`) for adversarial documentation and test-entropy reviews |
 | [`FUNDING.yml`](FUNDING.yml) · [`PULL_REQUEST_TEMPLATE.md`](PULL_REQUEST_TEMPLATE.md) | Org-wide sponsorship links and bilingual PR template defaults (plain `## 简体中文` heading before `## Summary`) |
 | [`scripts/sync_org_profile.py`](scripts/sync_org_profile.py) · [`scripts/verify_governance.py`](scripts/verify_governance.py) · [`scripts/verify_docs.py`](scripts/verify_docs.py) | Zero-runtime-dependency Python 3 profile sync engine, repository/PR governance gate, and Markdown/workflow hygiene gate |
-| [`scripts/sync_issue_checklist.py`](scripts/sync_issue_checklist.py) · [`scripts/sync_roadmap_drift.py`](scripts/sync_roadmap_drift.py) · [`scripts/pr_refresh_policy.py`](scripts/pr_refresh_policy.py) | Issue checklist auto-tick & dry-run validator (`Check:`/`Done:`), roadmap/Discussion drift auditor, and scoped PR refresh policy |
+| [`scripts/sync_issue_checklist.py`](scripts/sync_issue_checklist.py) · [`scripts/sync_roadmap_drift.py`](scripts/sync_roadmap_drift.py) · [`scripts/pr_refresh_policy.py`](scripts/pr_refresh_policy.py) · [`scripts/sync_pin_drift.py`](scripts/sync_pin_drift.py) | Issue checklist auto-tick & dry-run validator (`Check:`/`Done:`), roadmap/Discussion drift auditor, scoped PR refresh policy, and cross-repo SSOT pin-drift auditor |
+| [`scripts/trae_hook_guard.py`](scripts/trae_hook_guard.py) | Guard hook validating `.trae/hooks.json` and protected control-plane redlines |
 | [`.github/actions/actionlint/action.yml`](.github/actions/actionlint/action.yml) | Digest-pinned shared `actionlint` composite action |
-| [`.github/workflows/`](.github/workflows/) | SHA-pinned CI (`ci.yml`), profile & drift sync (`org-sync.yml`), and reusable workflows (`notify-org-sync.yml`, `pr-governance.yml`, `sync-issue-checklist.yml`, `ci-refresh-open-prs.yml`) |
+| [`.github/workflows/`](.github/workflows/) | SHA-pinned CI (`ci.yml`), profile & drift sync (`org-sync.yml`), reusable release workflow (`_reusable-release.yml`), and reusable workflows (`notify-org-sync.yml`, `pr-governance.yml`, `sync-issue-checklist.yml`, `ci-refresh-open-prs.yml`) |
 
 ## Reusable Org Workflows & Anti-Drift Gates
 
@@ -56,11 +62,20 @@ jobs:
 ## Local Verification
 
 ```bash
-uv run --with ruff ruff check scripts tests
-uv run --with mypy mypy scripts tests
-python3 scripts/verify_governance.py
-python3 scripts/verify_docs.py
 python3 -m unittest discover -s tests -v
+python3 scripts/verify_docs.py
+python3 scripts/verify_governance.py
+python3 scripts/verify_governance.py --check-workflows .
+python3 scripts/sync_pin_drift.py --format markdown
+ruff check scripts tests
+mypy scripts tests
+```
+
+If you prefer `uv`-managed tool isolation, run the lint/type checks via `uv run --with ruff ruff check scripts tests` and `uv run --with mypy mypy scripts tests`.
+
+Optional offline sync dry-runs when modifying profile or roadmap scripts:
+
+```bash
 python3 scripts/sync_org_profile.py --offline --dry-run
 python3 scripts/sync_roadmap_drift.py --offline --dry-run
 ```

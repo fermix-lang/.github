@@ -4,8 +4,8 @@
 
 为避免全组织 5 个仓库各自维护一套臃肿的提示词角色库，`fermix-lang` 采用**精简双层圆桌架构**：
 
-> **1 套组织级 Doc Tavern 底座（Base） + 1–2 位仓库专属领域插件刺头（Domain Plugin）**
-> 由前置路由专家（`00_dispatch_router`）按目标仓库自动挂载，**单次聚焦评审总发声角色严格封顶 3–4 位**，兼顾领域深度与低噪音、低成本。
+> **1 套组织级 Doc Tavern 底座（`00_dispatch_router` + 必选 `07_fact_checker`） + 1–2 位仓库专属领域插件刺头（Domain Plugin）**
+> 由前置路由专家按目标仓库自动挂载，**单次聚焦评审发声批评角色严格封顶 3–4 位（含必选事实核查官）**，由 `01_tavern_keeper` 统一裁决收口，兼顾领域深度与低噪音、低成本。
 
 ### 一、各仓库领域插件矩阵（5 仓库）
 
@@ -19,9 +19,9 @@
 
 ### 二、触发与升级规则
 
-1. **单仓 `human:architecture` 议题（默认精简模式，3–4 声部封顶）**：
-   - 组合：**Base（`00_dispatch_router` + `07_fact_checker` + `01_tavern_keeper` 裁决收口）+ 目标仓库 Domain Plugin（1–2 位）**。
-   - 若涉及入门文档或 CI/测试熵减，路由专家可按需临时替换 1 位通用底座刺头，但单轮盲审发声角色仍不得超过 4 位。
+1. **单仓 `human:architecture` 议题（默认精简模式，3–4 位发声批评角色封顶）**：
+   - 组合：**1 套组织底座（`00_dispatch_router` + 必选 `07_fact_checker`）+ 目标仓库 Domain Plugin（1–2 位）+ `01_tavern_keeper` 裁决收口**。
+   - 若涉及入门文档或 CI/测试熵减，路由专家可按需临时替换 1 位通用底座刺头，但单轮盲审发声批评角色（含必选事实核查官）仍不得超过 4 位。
 2. **全量组织圆桌（Full-House Org Roundtable，仅维护者显式触发）**：
    - 仅在 **大版本发布前（Major Release）** 或 **跨仓架构迁移/契约变更（Cross-Repo Architecture Shift）** 时，由维护者显式拉响，启动全量通用刺头与相关仓库领域插件协同评审。
 
@@ -31,8 +31,8 @@
 
 To keep prompt governance lean across all 5 `fermix-lang` repositories without duplicating personas per repo, Doc Tavern uses a **two-layer roundtable architecture**:
 
-> **1 Org-Wide Doc Tavern Base + 1–2 Repo-Specific Domain Plugin Critics**
-> Auto-mounted by `00_dispatch_router`, **capping every focused review session at 3–4 active voices** for high signal-to-noise ratio and bounded cost.
+> **1 Org-Wide Doc Tavern Base (`00_dispatch_router` + mandatory `07_fact_checker`) + 1–2 Repo-Specific Domain Plugin Critics**
+> Auto-mounted by the router, **capping every focused review session at 3–4 speaking critic voices (including the mandatory Fact-Checker)** and synthesized by `01_tavern_keeper` for high signal-to-noise ratio and bounded cost.
 
 ### 1. Repository Domain Plugin Matrix
 
@@ -46,7 +46,7 @@ To keep prompt governance lean across all 5 `fermix-lang` repositories without d
 
 ### 2. Trigger & Escalation Rules
 
-1. **Single-Repo `human:architecture` Issues (Default Lean Session — 3–4 Voices Total)**:
-   - Runs **Base (`00_dispatch_router` + mandatory `07_fact_checker`, synthesized by `01_tavern_keeper`) + Repo Domain Plugin (1–2 critics)**, keeping every focused session capped at 3–4 voices.
+1. **Single-Repo `human:architecture` Issues (Default Lean Session — 3–4 Speaking Critic Voices Total)**:
+   - Runs **1 org-wide base (`00_dispatch_router` + mandatory `07_fact_checker`) + Repo Domain Plugin (1–2 critics)**, synthesized by `01_tavern_keeper`, keeping every focused review capped at 3–4 speaking critic voices including the mandatory Fact-Checker.
 2. **Full-House Org Roundtable (Owner-Triggered Only)**:
    - Reserved exclusively for **major releases** or **cross-repo architecture shifts**, where the maintainer explicitly authorizes full org-wide multi-critic review.
