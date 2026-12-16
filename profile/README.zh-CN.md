@@ -4,7 +4,7 @@
 
 **面向人类与 AI 协同设计的零 UB 系统编程语言——以真实系统基建轮子反向锤炼编译器。**
 
-**Fermix** 源自费米子（*Fermion*）与泡利不相容原理，精准呼应其核心局部可变值语义（MVS）定律：任何时刻都不允许两个独占 `inout` 引用重叠。语言融合无 `'a` 生命周期标注的 `let` / `inout` / `sink` 值语义、确定性自动 `Drop` + `defer` + `@must_use`、非逃逸 `subscript`/`yield` 借用投影、定义点泛型检查、细粒度 `raw(Mem|Asm|FFI)` / `using(Cap)` 能力隔离、零数据竞争并发模型、双轨 `frozen` / `resilient` `"FMX1"` 稳定 ABI，以及零 Rust 依赖的纯 Fermix Stage-1 自举编译器（目标严格 ISO C23）。
+**Fermix** 源自费米子（*Fermion*）与泡利不相容原理，精准呼应其核心局部可变值语义（MVS）定律：任何时刻都不允许两个独占 `inout` 引用重叠。语言融合无 `'a` 生命周期标注的 `let` / `inout` / `sink` 值语义、确定性自动 `Drop` + `defer` + `@must_use`、非逃逸 `subscript`/`yield` 借用投影、定义点泛型检查、细粒度 `raw(Mem|Asm|FFI)` / `using(Cap)` 能力隔离、零数据竞争并发模型、双轨 `frozen` / `resilient` `"FMX1"` 稳定 ABI，以及零 Rust 依赖的纯 Fermix Stage-1 自举编译器（`fermix`，目标严格 ISO C23）。
 
 ## 工程方法论 · 以造真实基建检验编译器（Wheel-Driven Dogfooding）
 
@@ -32,17 +32,17 @@ flowchart LR
 
 | 仓库 | 定位与核心职责 | 适合哪类协作者 |
 | --- | --- | --- |
-| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | **编译器与语言规范** — 语言规范（`SPEC.md`）、已冻结的 Rust Stage-0 参考实现、纯 Fermix Stage-1 自举编译器与可审计 C23 种子、零 `raw(FFI)` RAII 标准库、`"FMX1"` 弹性 ABI 及 VS Code 语法扩展 | 编译器/语言设计者、ABI 与 FFI 工程师 |
-| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | **形式化证明** — Fermix 的 Lean 4 形式化元理论与内存安全证明（MVS、`sink` 所有权、BitVec64 区间域、能力与 `subscript`/`yield`） | 形式化方法与编程语言理论研究者 |
-| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | **用户态系统轮子** — 类 GNU 用户态软件与系统基础库（校验和、密码学、压缩编解码、网络协议状态机、跨语言网关），按 `TOOLCHAIN.toml` 零 Rust 引导 `fermix1` 并经 C23 ASan/UBSan/TSan 端到端压测 | 系统工程师、协议/密码学开发者、狗粮压测共建者 |
+| **[fermix-lang/fermix](https://github.com/fermix-lang/fermix)** | **编译器与语言规范** — 语言规范（`SPEC.md`）、已冻结的 Rust Stage-0 参考实现、纯 Fermix Stage-1 自举编译器（`fermix`）与可审计 C23 种子、零 `raw(FFI)` RAII 标准库、`"FMX1"` 弹性 ABI 及 VS Code 语法扩展 | 编译器/语言设计者、ABI 与 FFI 工程师 |
+| **[fermix-lang/fermix-formal](https://github.com/fermix-lang/fermix-formal)** | **形式化证明** — Fermix 的 Lean 4 形式化元理论与内存安全证明（25 个 `.lean` 模块 / 371 条声明，覆盖 MVS、`sink` 所有权、BitVec64 区间域、能力隔离、`subscript`/`yield` 与翻译验证） | 形式化方法与编程语言理论研究者 |
+| **[fermix-lang/fermix-wheels](https://github.com/fermix-lang/fermix-wheels)** | **用户态系统轮子** — 类 GNU 用户态软件与系统基础库（校验和、密码学、压缩编解码、网络协议状态机、跨语言网关），按 `TOOLCHAIN.toml` 零 Rust 引导 `fermix` 并经 C23 ASan/UBSan/TSan 端到端压测 | 系统工程师、协议/密码学开发者、狗粮压测共建者 |
 | **[fermix-lang/fermix-os](https://github.com/fermix-lang/fermix-os)** | **操作系统内核** — 独立裸机 `x86_64` 操作系统内核仓库，使用纯 Fermix 从零手搓内核逻辑并在 QEMU 自动化引导回归测试 | 操作系统/内核开发者、裸机与底层系统工程师 |
-| **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | **组织控制面** — 中英文组织主页门面、组织级默认社区健康与治理规范、可复用 `org-sync` 跨仓派发工作流及 Discussions / Issues 实时动态自动同步 | 维护者、社区治理与文档协作者 |
+| **[fermix-lang/.github](https://github.com/fermix-lang/.github)** | **组织控制面** — 中英文组织主页门面、组织级默认社区健康与治理规范、跨仓 SSOT SHA 漂移巡检、可复用 `org-sync` 跨仓派发工作流及 Discussions / Issues 实时动态自动同步 | 维护者、社区治理与文档协作者 |
 
 ## 路线图
 
 完整分阶段路线图与公开待办见 **[fermix-lang/fermix#33 — 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33)**
 
-- **Now（已落地）**：零 Rust 自举 Stage-1 编译器与逐字节 ISO C23 引导种子、`ABI v1.0.1 RC`（`1.0.1-rc1` 不透明 `"FMX1"` VWT、`! E` 降级与 LP64/ILP32 验证）、Stage-1 原生泛型标准库容器（`stdlib_generic.fmx` 中的 `Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、多轨编译与标准输出（`--profile=hosted|freestanding|verify|audit`、`--c-std=c23|c99|c89`、`emit-lean` `fmx-lean-v1`）、嵌入式原语（`@checked_*`/`@saturating_*`/`@wrapping_*`、`@bitfield` + `@mmio`、有界循环 `loop(max = N)`）、[`fermix-formal`](https://github.com/fermix-lang/fermix-formal) **33+ 条 Lean 4 机械化定理**与包依赖供应链能力隔离证明（`Lean v4.36.0`、零 `sorry`、`nanoda` 复验）、[`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels) **20 个纯 Fermix 实战系统轮子**（`crc32`/`spsc`/`elf64`/`utf8`/`base64`/`sha256`/`hmac_sha256`/`lz4`/`resp`/`http1`/`varint_ring`/`json`/`mqtt`/`dns`/`modbus`/`cbor`/`tar`/`wc`/`grep`/`hexdump`），以及 [`fermix-os`](https://github.com/fermix-lang/fermix-os) M0–M4 裸机内核（`ACPI/APIC SMP`、`VirtIO-blk`、`CapTable`、`Ring-3 ELF64`、`IsolationDomain` `"FMX1"` 驱动热升级、能力隔离 `VFS/FMXFS001` 与 Shell，以及支持 Ventoy 启动的 UEFI Live ISO、GOP 帧缓冲、xHCI HID 与 4P+4LPE 混合调度器）。
+- **Now（`v1.0.0-beta.1` 已落地）**：零 Rust 自举 Stage-1 `fermix` 编译器与逐字节 ISO C23 引导种子、`ABI 1.0.0-beta.1`（`"FMX1"` 不透明 VWT、`! E` 降级与 LP64/ILP32 验证）、Stage-1 原生泛型标准库容器（`stdlib_generic.fmx` 中的 `Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、多轨编译与标准输出（`--profile=hosted|freestanding|verify|audit`、`--c-std=c23|c99|c89`、`emit-lean` `fmx-lean-v2`、`emit-tv` `fmx-tv-v3`）、嵌入式原语（`@checked_*`/`@saturating_*`/`@wrapping_*`、`@bitfield` + `@mmio`、有界循环 `loop(max = N)`）、[`fermix-formal`](https://github.com/fermix-lang/fermix-formal) **25 个已验证 `.lean` 模块 / 371 条声明**（含 33 条 Comparator 定理与包依赖供应链能力隔离证明，零 `sorry`、`nanoda` 复验）、[`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels) **42 个纯 Fermix 实战系统轮子**（校验和、密码学、压缩编解码、网络协议、CLI 工具与弹性 ABI 网关），以及 [`fermix-os`](https://github.com/fermix-lang/fermix-os) **27 个纯 Fermix 内核模块**（M0–M4：`ACPI/APIC SMP`、`VirtIO-blk`、`CapTable`、`Ring-3 ELF64`、`IsolationDomain` `"FMX1"` 驱动热升级、能力隔离 `VFS/FMXFS001` 与 Shell，以及支持 Ventoy 启动的 UEFI Live ISO、GOP 帧缓冲、xHCI HID 与 4P+4LPE 混合调度器）。
 - **Next（近期推进）**：自举 `fmt` 与 JSON-RPC `lsp` 及 VS Code 扩展增强、剩余裸机原语（`@section`/`@interrupt`、`raw(Asm)` 指令模板）、UEFI 桌面与中文终端打磨，以及 `fermix#62` 切片等长守卫 BCE 自动向量化优化。
 - **Later（远期演进）**：Stage-1 类型化 HIR 语义检查器、结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
 
@@ -55,7 +55,8 @@ flowchart LR
 
 #### 生态实时快照（跨仓 SSOT）
 
-- **编译器 ABI 与 Stage-1 标准库**：`ABI v1.0.1 RC (1.0.1-rc1)` · `2` 个 Stage-1 标准库模块（`bootstrap/stage1/stdlib_*.fmx`）
+- **发行版与编译器 ABI**：`v1.0.0-beta.1` · `ABI v1.0.0-beta.1 (1.0.0-beta.1)`（`"FMX1"`）· `2` 个 Stage-1 标准库模块（`bootstrap/stage1/stdlib_*.fmx`）
+- **形式化证明（Lean 4）**：`25` 个已验证 `.lean` 模块（[`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal)）
 - **纯 Fermix 系统轮子**：`42` 个已验证轮子（[`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels)）
 - **裸机内核模块**：`27` 个纯 Fermix 模块（[`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src)）
 

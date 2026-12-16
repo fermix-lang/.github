@@ -30,6 +30,7 @@ REQUIRED_FILES: tuple[str, ...] = (
     "scripts/sync_org_profile.py",
     "scripts/sync_issue_checklist.py",
     "scripts/sync_roadmap_drift.py",
+    "scripts/sync_pin_drift.py",
     "scripts/pr_refresh_policy.py",
     "scripts/verify_docs.py",
     "scripts/verify_governance.py",

@@ -80,6 +80,8 @@ class EcosystemMetrics:
     stage1_stdlib_count: int
     wheels_count: int
     kernel_modules_count: int
+    formal_modules_count: int = 25
+    compiler_version: str = "v1.0.0-beta.1"
 
 
 TARGETS: tuple[Target, ...] = (
@@ -123,14 +125,16 @@ SAMPLE_ISSUES: tuple[OrgIssue, ...] = (
 )
 
 SAMPLE_METRICS = EcosystemMetrics(
-    abi_version="ABI v1.0.1 RC (1.0.1-rc1)",
+    abi_version="ABI v1.0.0-beta.1 (1.0.0-beta.1)",
     stage1_stdlib_count=2,
-    wheels_count=20,
-    kernel_modules_count=17,
+    wheels_count=42,
+    kernel_modules_count=27,
+    formal_modules_count=25,
+    compiler_version="v1.0.0-beta.1",
 )
 
 SPEC_ABI_RE = re.compile(
-    r"(?m)^###\s+\d+\.\d+\s+(ABI v[0-9.]+(?:\s+RC)?)\s+\(`([^`]+)`\)"
+    r"(?m)^###\s+\d+\.\d+\s+(ABI v[0-9.]+(?:-[A-Za-z0-9.]+|\s+RC)?)\s+\(`([^`]+)`\)"
 )
 
 SAMPLE_DISCUSSIONS: tuple[OrgDiscussion, ...] = (
@@ -301,9 +305,16 @@ def render_block(
             lines.append("#### Ecosystem Live Snapshot (SSOT)")
             lines.append("")
             lines.append(
-                f"- **Compiler ABI & Stage-1 Stdlib**: `{metrics.abi_version}` · "
+                f"- **Release & Compiler ABI**: `{metrics.compiler_version}` · "
+                f"`{metrics.abi_version}` (`\"FMX1\"`) · "
                 f"`{metrics.stage1_stdlib_count}` Stage-1 stdlib modules "
                 "(`bootstrap/stage1/stdlib_*.fmx`)"
+            )
+            lines.append(
+                f"- **Formal Proofs (Lean 4)**: `{metrics.formal_modules_count}` verified "
+                "`.lean` modules "
+                "([`fermix-formal/FermixFormal/`]"
+                "(https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal))"
             )
             lines.append(
                 f"- **Pure-Fermix Systems Wheels**: `{metrics.wheels_count}` verified wheels "
@@ -364,9 +375,15 @@ def render_block(
             lines.append("#### 生态实时快照（跨仓 SSOT）")
             lines.append("")
             lines.append(
-                f"- **编译器 ABI 与 Stage-1 标准库**：`{metrics.abi_version}` · "
+                f"- **发行版与编译器 ABI**：`{metrics.compiler_version}` · "
+                f"`{metrics.abi_version}`（`\"FMX1\"`）· "
                 f"`{metrics.stage1_stdlib_count}` 个 Stage-1 标准库模块"
                 "（`bootstrap/stage1/stdlib_*.fmx`）"
+            )
+            lines.append(
+                f"- **形式化证明（Lean 4）**：`{metrics.formal_modules_count}` 个已验证 "
+                "`.lean` 模块（[`fermix-formal/FermixFormal/`]"
+                "(https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal)）"
             )
             lines.append(
                 f"- **纯 Fermix 系统轮子**：`{metrics.wheels_count}` 个已验证轮子"
@@ -591,8 +608,30 @@ def fetch_ecosystem_metrics(offline: bool) -> EcosystemMetrics | None:
         return SAMPLE_METRICS
 
     try:
+        compiler_version = "v1.0.0-beta.1"
+        abi_version = "ABI v1.0.0-beta.1 (1.0.0-beta.1)"
+
+        try:
+            manifest_payload = github_get_json(f"/repos/{ORG}/fermix/contents/ssot/manifest.json")
+            if isinstance(manifest_payload, dict) and isinstance(
+                manifest_payload.get("content"), str
+            ):
+                raw_manifest = json.loads(
+                    base64.b64decode(manifest_payload["content"]).decode("utf-8", errors="replace")
+                )
+                if isinstance(raw_manifest, dict):
+                    if isinstance(raw_manifest.get("compiler_version"), str):
+                        compiler_version = raw_manifest["compiler_version"].strip()
+                    if isinstance(raw_manifest.get("abi_version"), str):
+                        raw_abi = raw_manifest["abi_version"].strip()
+                        abi_version = (
+                            raw_abi if raw_abi.startswith("ABI ") else f"ABI v{raw_abi} ({raw_abi})"
+                        )
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+
         spec_payload = github_get_json(f"/repos/{ORG}/fermix/contents/SPEC.md")
-        abi_version = "ABI v1.0.1 RC"
         if isinstance(spec_payload, dict) and isinstance(spec_payload.get("content"), str):
             raw_spec = base64.b64decode(spec_payload["content"]).decode("utf-8", errors="replace")
             match = SPEC_ABI_RE.search(raw_spec)
@@ -611,6 +650,20 @@ def fetch_ecosystem_metrics(offline: bool) -> EcosystemMetrics | None:
                 and item["name"].endswith(".fmx")
             )
             if isinstance(stage1_payload, list)
+            else 0
+        )
+
+        formal_payload = github_get_json(f"/repos/{ORG}/fermix-formal/contents/FermixFormal")
+        formal_modules_count = (
+            sum(
+                1
+                for item in formal_payload
+                if isinstance(item, dict)
+                and item.get("type") == "file"
+                and isinstance(item.get("name"), str)
+                and item["name"].endswith(".lean")
+            )
+            if isinstance(formal_payload, list)
             else 0
         )
 
@@ -644,6 +697,8 @@ def fetch_ecosystem_metrics(offline: bool) -> EcosystemMetrics | None:
             stage1_stdlib_count=stage1_stdlib_count,
             wheels_count=wheels_count,
             kernel_modules_count=kernel_modules_count,
+            formal_modules_count=formal_modules_count,
+            compiler_version=compiler_version,
         )
     except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
         log(f"warning: skipping live ecosystem SSOT metrics ({exc})")

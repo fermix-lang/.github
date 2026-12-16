@@ -256,10 +256,12 @@ class VerifyGovernanceTests(unittest.TestCase):
         en = sync.render_block("en", issues=[], discussions=[], metrics=sync.SAMPLE_METRICS)
         zh = sync.render_block("zh", issues=[], discussions=[], metrics=sync.SAMPLE_METRICS)
         self.assertIn("Ecosystem Live Snapshot (SSOT)", en)
-        self.assertIn("ABI v1.0.1 RC (1.0.1-rc1)", en)
-        self.assertIn("`20` verified wheels", en)
+        self.assertIn("v1.0.0-beta.1", en)
+        self.assertIn("ABI v1.0.0-beta.1 (1.0.0-beta.1)", en)
+        self.assertIn("`25` verified `.lean` modules", en)
+        self.assertIn("`42` verified wheels", en)
         self.assertIn("生态实时快照（跨仓 SSOT）", zh)
-        self.assertIn("`17` 个纯 Fermix 模块", zh)
+        self.assertIn("`27` 个纯 Fermix 模块", zh)
 
     def test_verify_docs_catches_stale_profile_claims(self) -> None:
         import verify_docs
