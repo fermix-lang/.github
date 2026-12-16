@@ -45,6 +45,8 @@ REQUIRED_FILES: tuple[str, ...] = (
     "scripts/sync_org_profile.py",
     "scripts/sync_issue_checklist.py",
     "scripts/sync_roadmap_drift.py",
+    "scripts/sync_agent_labels.py",
+    "scripts/sync_cross_repo_pins.py",
     "scripts/sync_pin_drift.py",
     "scripts/pr_refresh_policy.py",
     "scripts/trae_hook_guard.py",
@@ -57,6 +59,8 @@ REQUIRED_FILES: tuple[str, ...] = (
     ".github/workflows/org-sync.yml",
     ".github/workflows/notify-org-sync.yml",
     ".github/workflows/pr-governance.yml",
+    ".github/workflows/sync-agent-labels.yml",
+    ".github/workflows/sync-cross-repo-pins.yml",
     ".github/workflows/sync-issue-checklist.yml",
     ".github/dependabot.yml",
 )

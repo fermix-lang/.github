@@ -1,0 +1,39 @@
+name: Sync Cross-Repo SHA Pins
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [pin-sync]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-cross-repo-pins
+  cancel-in-progress: true
+
+jobs:
+  sync-pins:
+    name: Sync Cross-Repo SHA Pins & Enable Auto-Merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout control plane
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Audit current pin drift
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/sync_pin_drift.py --format markdown
+
+      - name: Synchronize cross-repo SHA pins
+        env:
+          FERMIX_ORG_SYNC_TOKEN: ${{ secrets.FERMIX_ORG_SYNC_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/sync_cross_repo_pins.py --apply
