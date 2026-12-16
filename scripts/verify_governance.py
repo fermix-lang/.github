@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -47,6 +48,22 @@ REQUIRED_FILES: tuple[str, ...] = (
 PROFILE_FILES: tuple[str, ...] = (
     "profile/README.md",
     "profile/README.zh-CN.md",
+)
+
+VALID_TRAE_HOOK_EVENTS: frozenset[str] = frozenset(
+    {
+        "SessionStart",
+        "SessionEnd",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+        "SubagentStart",
+        "SubagentStop",
+        "PreCompact",
+        "Notification",
+    }
 )
 
 START_MARKER = "<!-- AUTO:START -->"
@@ -291,6 +308,71 @@ def check_actions_sha_pinning(
     return errors
 
 
+def validate_trae_hooks(repo_root: Path = ROOT) -> list[str]:
+    """Validate `.trae/hooks.json` schema when present in a repository."""
+    hooks_path = repo_root / ".trae" / "hooks.json"
+    if not hooks_path.is_file():
+        return []
+
+    rel = ".trae/hooks.json"
+    try:
+        data = json.loads(hooks_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"{rel}: failed to parse JSON ({exc})"]
+
+    if not isinstance(data, dict):
+        return [f"{rel}: root JSON value must be an object"]
+
+    errors: list[str] = []
+    version = data.get("version")
+    if isinstance(version, bool) or version != 1:
+        errors.append(f"{rel}: `version` must be integer `1`")
+
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict) or not hooks:
+        errors.append(f"{rel}: `hooks` must be a non-empty object")
+        return errors
+
+    for event_name, groups in hooks.items():
+        if event_name not in VALID_TRAE_HOOK_EVENTS:
+            errors.append(f"{rel}: invalid hook event `{event_name}`")
+            continue
+        if not isinstance(groups, list) or not groups:
+            errors.append(f"{rel}: event `{event_name}` must map to a non-empty list of groups")
+            continue
+        for g_idx, group in enumerate(groups):
+            g_label = f"{rel}: hooks.{event_name}[{g_idx}]"
+            if not isinstance(group, dict):
+                errors.append(f"{g_label} must be an object")
+                continue
+            if event_name == "Stop":
+                loop_limit = group.get("loop_limit")
+                if (
+                    isinstance(loop_limit, bool)
+                    or not isinstance(loop_limit, int)
+                    or loop_limit <= 0
+                ):
+                    errors.append(f"{g_label} must declare a positive integer `loop_limit`")
+            entries = group.get("hooks")
+            if not isinstance(entries, list) or not entries:
+                errors.append(f"{g_label}.hooks must be a non-empty list")
+                continue
+            for h_idx, entry in enumerate(entries):
+                h_label = f"{g_label}.hooks[{h_idx}]"
+                if not isinstance(entry, dict):
+                    errors.append(f"{h_label} must be an object")
+                    continue
+                cmd = entry.get("command")
+                if not isinstance(cmd, str) or not cmd.strip():
+                    errors.append(f"{h_label} must declare a non-empty string `command`")
+                if "timeout" in entry and entry["timeout"] is not None:
+                    timeout = entry["timeout"]
+                    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+                        errors.append(f"{h_label}.timeout must be a positive integer")
+
+    return errors
+
+
 def check_brand_hygiene(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     for ext in ("*.md", "*.yml", "*.yaml", "*.py"):
@@ -365,11 +447,13 @@ def main() -> int:
         )
         if (target_root / ".github" / "workflows").is_dir():
             all_errors.extend(check_actions_sha_pinning(target_root))
+        all_errors.extend(validate_trae_hooks(target_root))
     elif not pr_only:
         all_errors.extend(check_required_and_forbidden_files())
         all_errors.extend(check_profile_markers())
         all_errors.extend(check_actions_sha_pinning())
         all_errors.extend(check_brand_hygiene())
+        all_errors.extend(validate_trae_hooks())
     if check_pr:
         all_errors.extend(
             check_pr_metadata(
