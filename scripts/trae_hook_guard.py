@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time as _time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,7 +34,9 @@ SESSION_START_CONTEXT = (
     "(5) Dual-layer 4-lane Trae cloud rules: Roundtable/Human decides `human:architecture`; "
     "cloud agents (2 accounts x 2 agents = `lane:agent-1`..`lane:agent-4`) claim only spec-locked "
     "`agent:ready` tasks (prefer `track:no-seed`) with `status:in-progress` / `status:blocked` "
-    "claim locks."
+    "claim locks. "
+    "(6) CI/CD Watchman: never stop while your open PR has failing CI checks; "
+    "reproduce, fix, push, and verify green checks first."
 )
 
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
@@ -493,6 +496,191 @@ def check_github_pending_tasks(repo_root: Path = ROOT) -> list[str]:
     return _fetch_pending_via_rest(repo_root)
 
 
+
+CI_FAILURE_CONCLUSIONS: frozenset[str] = frozenset(
+    {
+        "FAILURE",
+        "TIMED_OUT",
+        "CANCELLED",
+        "ACTION_REQUIRED",
+        "STARTUP_FAILURE",
+        "STALE",
+        "ERROR",
+    }
+)
+CI_PENDING_STATES: frozenset[str] = frozenset(
+    {
+        "QUEUED",
+        "IN_PROGRESS",
+        "PENDING",
+        "WAITING",
+        "REQUESTED",
+        "EXPECTED",
+    }
+)
+
+
+def _get_local_head_sha(repo_root: Path) -> str | None:
+    try:
+        proc = _run_cmd(["git", "rev-parse", "HEAD"], cwd=repo_root, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    sha = proc.stdout.strip()
+    return sha if len(sha) >= 40 else None
+
+
+def _classify_ci_rollup(items: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """Return (failed_check_names, pending_check_names) from GitHub check-run/status items."""
+    failed: list[str] = []
+    pending: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("context") or "unnamed-check").strip()
+        status = str(item.get("status") or "").upper()
+        conclusion = str(item.get("conclusion") or "").upper()
+        state = str(item.get("state") or "").upper()
+
+        if conclusion in CI_FAILURE_CONCLUSIONS or state in CI_FAILURE_CONCLUSIONS:
+            failed.append(name)
+        elif (
+            status in CI_PENDING_STATES
+            or state in CI_PENDING_STATES
+            or (status and status != "COMPLETED" and not conclusion)
+        ):
+            pending.append(name)
+    return failed, pending
+
+
+def _fetch_pr_ci_via_gh(repo_root: Path) -> dict[str, Any] | None:
+    """Query current branch PR CI rollup via sandbox-passthrough `gh` CLI."""
+    try:
+        proc = _run_cmd(
+            ["gh", "pr", "view", "--json", "number,state,headRefOid,statusCheckRollup"],
+            cwd=repo_root,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    if proc.returncode == 0 and proc.stdout.strip():
+        try:
+            data = json.loads(proc.stdout)
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
+
+    stderr_low = (proc.stderr or "").lower()
+    if "no pull requests found" in stderr_low or "could not resolve to a pullrequest" in stderr_low:
+        return {"state": "NONE"}
+    return None
+
+
+def _fetch_commit_ci_via_public_rest(repo_root: Path, head_sha: str) -> list[dict[str, Any]] | None:
+    """Read-only public fallback for commit check-runs when `gh` is unavailable (fail-open)."""
+    slug = _detect_github_repo(repo_root)
+    if not slug:
+        return None
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "fermix-trae-hook-guard/1.0",
+    }
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    url = f"https://api.github.com/repos/{slug}/commits/{head_sha}/check-runs"
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        runs = data.get("check_runs") if isinstance(data, dict) else None
+        if isinstance(runs, list):
+            return [r for r in runs if isinstance(r, dict)]
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+        return None
+    return None
+
+
+def check_pr_ci_status(
+    repo_root: Path = ROOT,
+    block_on_pending: bool = True,
+    *,
+    poll_budget_seconds: float | None = None,
+    poll_interval_seconds: float = 10.0,
+) -> list[str]:
+    """Block Stop if the current branch's open PR has failing (or pending) CI checks.
+
+    Uses the sandbox-passthrough `gh` CLI first, falling back to public read-only
+    check-runs if `gh` is unavailable, and fails open on offline/rate-limit errors.
+    """
+    if (
+        os.environ.get("TRAE_HOOK_SKIP_CI") == "1"
+        or os.environ.get("TRAE_HOOK_SKIP_GITHUB") == "1"
+    ):
+        return []
+
+    if poll_budget_seconds is None:
+        raw_budget = os.environ.get("TRAE_HOOK_CI_POLL_SECONDS", "60")
+        try:
+            poll_budget_seconds = max(0.0, float(raw_budget))
+        except ValueError:
+            poll_budget_seconds = 60.0
+
+    deadline = _time.monotonic() + (poll_budget_seconds if block_on_pending else 0.0)
+    local_head = _get_local_head_sha(repo_root)
+
+    while True:
+        pr_data = _fetch_pr_ci_via_gh(repo_root)
+        pr_label = "current commit"
+        rollup: list[dict[str, Any]] | None = None
+
+        if pr_data is not None:
+            state = str(pr_data.get("state") or "").upper()
+            if state != "OPEN":
+                return []
+            pr_num = pr_data.get("number")
+            pr_label = f"Open PR #{pr_num}"
+            pr_head = str(pr_data.get("headRefOid") or "").strip()
+            if local_head and pr_head and local_head != pr_head:
+                return [
+                    f"{pr_label} head SHA ({pr_head[:12]}) does not match local HEAD "
+                    f"({local_head[:12]}); push your commit and wait for CI checks."
+                ]
+            raw_rollup = pr_data.get("statusCheckRollup")
+            if isinstance(raw_rollup, list):
+                rollup = [item for item in raw_rollup if isinstance(item, dict)]
+        elif local_head:
+            rollup = _fetch_commit_ci_via_public_rest(repo_root, local_head)
+
+        if rollup is None:
+            return []
+
+        failed, pending = _classify_ci_rollup(rollup)
+        if failed:
+            names = ", ".join(failed[:5])
+            extra = f" (+{len(failed) - 5} more)" if len(failed) > 5 else ""
+            return [
+                f"{pr_label} has {len(failed)} failing CI check(s): {names}{extra}. "
+                "Reproduce and fix locally, push, and confirm CI is green before stopping."
+            ]
+
+        if pending and block_on_pending:
+            remaining = deadline - _time.monotonic()
+            if remaining > 0:
+                _time.sleep(min(poll_interval_seconds, remaining))
+                continue
+            names = ", ".join(pending[:5])
+            extra = f" (+{len(pending) - 5} more)" if len(pending) > 5 else ""
+            return [
+                f"{pr_label} still has {len(pending)} pending/running CI check(s): "
+                f"{names}{extra}. Wait for CI completion before stopping."
+            ]
+
+        return []
+
+
 def run_local_gate(repo_root: Path = ROOT) -> list[str]:
     """Run local unittest and verify_docs gates unless TRAE_HOOK_SKIP_LOCAL_GATE=1."""
     if os.environ.get("TRAE_HOOK_SKIP_LOCAL_GATE") == "1":
@@ -522,18 +710,21 @@ def handle_stop(
     git_checker: Callable[[Path], list[str]] = check_git_dirty_or_unpushed,
     github_checker: Callable[[Path], list[str]] = check_github_pending_tasks,
     local_gate_runner: Callable[[Path], list[str]] = run_local_gate,
+    ci_checker: Callable[[Path, bool], list[str]] = check_pr_ci_status,
 ) -> dict[str, Any]:
     window = classify_beijing_window(now)
     if window == "peak":
         return {}
 
     if window == "wrap_up":
-        blockers = git_checker(repo_root)
+        blockers = []
+        blockers.extend(git_checker(repo_root))
+        blockers.extend(ci_checker(repo_root, False))
         if blockers:
             return {
                 "decision": "block",
                 "reason": (
-                    "UTC+8 wrap-up window: clean up and push before pausing. "
+                    "UTC+8 wrap-up window: clean up, push, and resolve failing CI before pausing. "
                     + " ".join(blockers)
                 ),
             }
@@ -544,6 +735,7 @@ def handle_stop(
     blockers.extend(github_checker(repo_root))
     blockers.extend(local_gate_runner(repo_root))
     blockers.extend(git_checker(repo_root))
+    blockers.extend(ci_checker(repo_root, True))
     if blockers:
         return {
             "decision": "block",
