@@ -421,5 +421,49 @@ class WorkflowAndActionInvariantsTests(unittest.TestCase):
         )
 
 
+    def test_merge_group_docs_only_fast_path_and_fail_closed(self) -> None:
+        manifest = {
+            "schema": "custom-ci-routes-v1",
+            "always_full_events": ["push", "merge_group", "workflow_dispatch"],
+            "always_full_paths": [".github/ci-routes.json"],
+            "known_top_level_paths": [".github", "docs", "src", "README.md"],
+            "docs_only_routable_events": ["merge_group"],
+            "docs_only_patterns": ["docs/**", "*.md"],
+            "lanes": {
+                "governance": {"always_run": True, "patterns": []},
+                "heavy_build": {"patterns": ["src/**"]},
+            },
+        }
+        docs_res = self.router.compute_routes(
+            manifest,
+            event="merge_group",
+            files=["README.md", "docs/guide.md"],
+        )
+        self.assertEqual(docs_res["mode"], "merge-group-docs-only")
+        self.assertEqual(docs_res["lanes"], {"governance": True, "heavy_build": False})
+
+        mixed_res = self.router.compute_routes(
+            manifest,
+            event="merge_group",
+            files=["README.md", "src/main.py"],
+        )
+        self.assertEqual(mixed_res["mode"], "full")
+        self.assertEqual(mixed_res["lanes"], {"governance": True, "heavy_build": True})
+
+        missing_sha_res = self.router.compute_routes(
+            manifest,
+            event="merge_group",
+        )
+        self.assertEqual(missing_sha_res["mode"], "full")
+        self.assertEqual(missing_sha_res["lanes"], {"governance": True, "heavy_build": True})
+
+        push_docs_res = self.router.compute_routes(
+            manifest,
+            event="push",
+            files=["README.md"],
+        )
+        self.assertEqual(push_docs_res["mode"], "full")
+        self.assertEqual(push_docs_res["lanes"], {"governance": True, "heavy_build": True})
+
 if __name__ == "__main__":
     unittest.main()
