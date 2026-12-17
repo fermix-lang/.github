@@ -8,11 +8,14 @@ on:
         required: false
         type: string
         default: main
+      sync_review_impact_labels:
+        description: Ensure org-wide review:* and impact:* labels exist in the caller repository
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
 
 jobs:
   sync-labels:
@@ -32,6 +35,12 @@ jobs:
           ref: ${{ inputs.control_plane_ref }}
           sparse-checkout: scripts/sync_agent_labels.py
           persist-credentials: false
+
+      - name: Sync org-wide review and impact labels
+        if: ${{ inputs.sync_review_impact_labels }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/sync_agent_labels.py --sync-review-impact-labels
 
       - name: Apply allowlisted status/lane labels
         env:

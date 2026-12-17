@@ -55,9 +55,7 @@ on:
         default: "SHA256SUMS"
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
   publish-release:

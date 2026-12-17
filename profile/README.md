@@ -65,7 +65,7 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
   - `fermix#160` monotonic-prefix protocol witness tables (PWT) for ABI `v1.0.0-beta.2` hardening.
   - `fermix#162` stripped Stage-1 release binary at `690.36 KiB` (within the `768 KiB` budget).
   - `fermix#163` `@export` elastic generic VWT dictionary (resilient generics).
-  - `fermix-formal` has grown to 27 `.lean` modules.
+  - `fermix-formal` has grown to 38 `.lean` modules.
 - **Next**: Self-hosted `fmt` & JSON-RPC `lsp` + enhanced VS Code extension, and UEFI desktop/CJK terminal polish.
 - **Later**: Structured async & networking I/O, DWARF/PDB debugging, package supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
 
@@ -79,8 +79,8 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 #### Ecosystem Live Snapshot (SSOT)
 
 - **Release & Compiler ABI**: `v1.0.0-beta.1` · `ABI v1.0.0-beta.1 (1.0.0-beta.1)` (`"FMX1"`) · `2` Stage-1 stdlib modules (`bootstrap/stage1/stdlib_*.fmx`)
-- **Formal Proofs (Lean 4)**: `25` verified `.lean` modules ([`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal))
-- **Pure-Fermix Systems Wheels**: `42` verified wheels ([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))
+- **Formal Proofs (Lean 4)**: `38` verified `.lean` modules ([`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal))
+- **Pure-Fermix Systems Wheels**: `59` verified wheels ([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))
 - **Bare-Metal Kernel Modules**: `27` pure-Fermix modules ([`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src))
 
 #### Community Discussions
@@ -88,9 +88,6 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 - [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/fermix-lang/fermix/discussions/63) · `General`
 - [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
 
-#### Open Help-Wanted & Wheel-Testing Issues
-
-- [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
 
 _Refreshed automatically from GitHub Discussions & Issues across public `fermix-lang` repositories._
 <!-- AUTO:END -->

@@ -1,8 +1,8 @@
-# Fermix Doc Tavern — Org-Wide Multi-Persona Governance & Review Kit (v4)
+# Fermix Doc Tavern — Org-Wide Multi-Persona Governance & Review Kit (v4.1)
 
 ## 简体中文
 
-**文档酒馆（Doc Tavern v4）**是 `fermix-lang` 组织级单一真源（SSOT）提示词工程治理与对抗评审体系，统一覆盖全部 5 个组织仓库：
+**文档酒馆（Doc Tavern v4.1）**是 `fermix-lang` 组织级单一真源（SSOT）提示词工程治理与对抗评审体系，统一覆盖全部 5 个组织仓库：
 
 - [`fermix-lang/.github`](https://github.com/fermix-lang/.github)（组织控制面、可复用工作流与 Doc Tavern SSOT）
 - [`fermix-lang/fermix`](https://github.com/fermix-lang/fermix)（Fermix 语言规范、Stage-1 自举编译器、C23 种子与标准库）
@@ -15,7 +15,7 @@
 文档酒馆与确定性工程 CI 门禁实行**双轨分治**：
 
 - **确定性 CI 门禁**：守住代码正确性、ABI 契约、编译与示例可运行性（零 LLM 介入，零随机抖动）。
-- **文档酒馆对抗评审（v4 · 17 角色）**：守住文档可读性（小白能看懂）、硬核公信力（老炮信服）、文档工程学结构（Diátaxis 四象限）、`Issue ↔ Discussion ↔ Docs` 三端治理联动、**CI/CD 减负与测试用例熵减**，以及 **二进制 ABI / 密码学与国密后量子信封 / 能力与特权格 / Lean 4 形式化三端对齐 / 裸机与宿主 FFI 嵌入式审计**。
+- **文档酒馆对抗评审（v4.1 · 22 角色）**：守住文档可读性（小白能看懂）、硬核公信力（老炮信服）、文档工程学结构（Diátaxis 四象限）、`Issue ↔ Discussion ↔ Docs` 三端治理联动、**CI/CD 减负与测试用例熵减**，以及 **二进制 ABI / 密码学与国密后量子信封 / 能力与特权格 / Lean 4 形式化三端对齐 / 裸机与宿主 FFI 嵌入式审计**。
 
 ### 双层协作架构（架构决策 vs 云端执行）
 
@@ -28,9 +28,10 @@
    - 架构定稿后拆解为验收标准清晰、范围闭合的任务 Issue，标记 `agent:ready`（优先安排无历史 C23 种子耦合的 `track:no-seed` 任务）。
    - 4 条并行执行泳道（`lane:agent-1` .. `lane:agent-4`）的选单优先级、认领锁与阻塞交接规则统一以 [`AGENTS.md` 第 3 节](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol) 为单一真源，本文不再复制。
 
-### 双模式、17 角色总池与领域插件架构
+### 三模式、22 角色总池与领域插件架构
 
-- **17 角色总池**：由 **3 位必选底座锚点**（`00`、`01`、`07`）+ **14 位可选刺头**构成，涵盖 **6 位通用底座刺头**（`02`–`06`、`08`）、**3 位 Web/站点预留刺头**（`09`–`11`，仅在审计 Web 前端或部署站点时启用，核心系统仓默认轮休）以及 **5 位系统/ABI/密码/能力/形式化/嵌入式专项刺头**（`12`–`16`）。
+- **22 角色总池（v4.1）**：由 **3 位必选底座锚点**（`00`、`01`、`07`）+ **19 位可选刺头**构成，涵盖 **6 位通用底座刺头**（`02`–`06`、`08`）、**3 位 Web/站点预留刺头**（`09`–`11`，仅在审计 Web 前端或部署站点时启用，核心系统仓默认轮休）、**5 位系统/ABI/密码/能力/形式化/嵌入式专项刺头**（`12`–`16`）、**4 位前端运行时/工程债/国际化/产物管线刺头**（`17`–`20`）以及 **v4.1 新增的 `21` 组织控制面与多仓协调官（Org Control-Plane & Multi-Repo Coordinator）**。
+- **组织联席议会模式（Org Joint Council Mode，v4.1 新增）**：面向横跨多个 `fermix-lang` 仓库的联合治理、跨仓 SHA 同步、Domino 刷新策略与控制面安全审计，激活 `21` 组织控制面与多仓协调官统筹各仓依赖边界。
 - **动态路由模式（Dynamic Routing，默认）**：由前置路由专家（`00_dispatch_router`）先评估改动面与真实风险，在 0 楼输出《派单清单》并执行**「无数据不上麦（No Data, No Mic）」**前置探针与强制共激活配对（`12`+`16`、`13`+`14`、`14`+`15`），采用 **组织级必选底座 + 按风险动态挂载的刺头与仓库专属领域插件**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）。不设死板的人数下限或上限——小改动可只派 1 位对应刺头，复杂跨面改动也可按需多派，唯一准则是每位激活角色必须对应一项具体风险。
 - **全量模式（Full-House，仅维护者显式触发）**：仅在重大版本发布前或跨仓架构变更时由仓库维护者显式拉响。`fermix-lang` 核心系统仓默认执行 **System Full-House Mode**（并行激活全部 11 位系统相关刺头 `02`–`06`、`08`、`12`–`16` 及对应仓库领域插件，轮休 Web 角色 `09`–`11`；若显式纳入 Web 站点审计则全 14 位刺头并行上场）。
 
@@ -56,7 +57,7 @@
   - [personas/14_capability_privilege_boundary_auditor.md](personas/14_capability_privilege_boundary_auditor.md)：能力与特权边界审计官（L1–L5 `Perm × Scope`、`Guest(a) ∩ Guest(b) = None`、`allow_caps`、`dyn Interface`/`sink fn` 逆变 `using(...)`、`raw(...)`、Ring 0/Bridge/Ring 3-B 混淆代理人与 TOCTOU）。
   - [personas/15_formal_spec_code_alignment_auditor.md](personas/15_formal_spec_code_alignment_auditor.md)：形式化与规范-代码三端对齐审计官（Lean 4 空洞前提与 pure-kernel 审计、`fermix-formal` ↔ 规范文档 ↔ 编译器/包工具三端漂移）。
   - [personas/16_embedded_kernel_host_integrator.md](personas/16_embedded_kernel_host_integrator.md)：嵌入式、内核与宿主 FFI 集成官（`--profile=library` 零 `stdio`/ctor/TLS、`--trap=hook` IRQ/多线程重入、freestanding C89–C23 头文件、Android NDK/musl/MSVC、`import-h` 脏头文件降级）。
-- **Web 与站点预留角色（3 · 非系统仓默认轮休）**：`09` 浏览器 UX 与韧性、`10` 零成本性能与托管基准、`11` Web/Edge 安全与供应链。
+- **组织控制面与扩展专项角色（v4.1）**：`21` 组织控制面与多仓协调官（Org Control-Plane & Multi-Repo Coordinator，负责跨 5 仓可复用工作流、pin 漂移、权限边界与 Org Joint Council 统筹）；Web 与工程专项预留角色（`09`–`11`、`17`–`20`，非对应表面默认轮休）。
 
 ### Diátaxis 文档四象限映射
 
@@ -70,12 +71,13 @@
 
 ## English Overview
 
-**Doc Tavern (v4)** is the organization-wide Single Source of Truth (SSOT) for prompt-engineered documentation, systems/ABI/crypto/capability/formal, and repository-governance reviews across all 5 `fermix-lang` repositories (`fermix-lang/.github`, `fermix-lang/fermix`, `fermix-lang/fermix-formal`, `fermix-lang/fermix-wheels`, and `fermix-lang/fermix-os`). It complements deterministic engineering CI without polluting it:
+**Doc Tavern (v4.1)** is the organization-wide Single Source of Truth (SSOT) for prompt-engineered documentation, systems/ABI/crypto/capability/formal, and repository-governance reviews across all 5 `fermix-lang` repositories (`fermix-lang/.github`, `fermix-lang/fermix`, `fermix-lang/fermix-formal`, `fermix-lang/fermix-wheels`, and `fermix-lang/fermix-os`). It complements deterministic engineering CI without polluting it:
 
 - **Deterministic CI** guarantees code correctness, ABI contracts, and runnable examples.
-- **Doc Tavern v4 (17 Roles: 3 Mandatory Anchors + 14 Selectable Critics)** guarantees newcomer clarity, systems-veteran credibility, Diátaxis structural purity, `Issue ↔ Discussion ↔ Docs` alignment, **CI/CD lean & test-suite entropy reduction**, and deep systems verification across **binary ABI (`12`), PQ/GM cryptographic envelopes (`13`), L1–L5 capability boundaries (`14`), Lean 4 formal-to-code alignment (`15`), and freestanding/kernel/host FFI embedding (`16`)**. Web roles `09`–`11` remain part of the 17-role v4 pool for deployed web surfaces and stay benched on core systems repositories.
-- **Dual Modes, Co-Activation & Pre-flight Probes**:
+- **Doc Tavern v4.1 (22 Roles: 3 Mandatory Anchors + 19 Selectable Critics, including `21` Org Control-Plane & Multi-Repo Coordinator)** guarantees newcomer clarity, systems-veteran credibility, Diátaxis structural purity, `Issue ↔ Discussion ↔ Docs` alignment, **CI/CD lean & test-suite entropy reduction**, and deep systems verification across **binary ABI (`12`), PQ/GM cryptographic envelopes (`13`), L1–L5 capability boundaries (`14`), Lean 4 formal-to-code alignment (`15`), and freestanding/kernel/host FFI embedding (`16`)**. Web roles `09`–`11` remain part of the 17-role v4 pool for deployed web surfaces and stay benched on core systems repositories.
+- **Three Dispatch Modes, Co-Activation & Pre-flight Probes**:
   - **Dynamic Routing Mode (Default)** uses Persona `00_dispatch_router` to pair the org-wide anchors (`00_dispatch_router` + mandatory `07_fact_checker` + mandatory `01_tavern_keeper`) with whichever base critics (`02`–`06`, `08`), systems critics (`12`–`16`), and repo-specific critics from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) concrete risk warrants—enforcing mandatory co-activation pairs (`12`+`16`, `13`+`14`, `14`+`15`) and **"No Data, No Mic"** pre-flight probes, with no hardcoded headcount floor or cap.
+  - **Org Joint Council Mode (v4.1)** coordinates cross-repo control-plane audits, reusable workflow hardening, and multi-repo pin/refresh governance via Persona `21` (Org Control-Plane & Multi-Repo Coordinator).
   - **Full-House Mode (Owner-Triggered Only)** defaults to **System Full-House Mode** on `fermix-lang` repos (all 11 systems-relevant critics `02`–`06`, `08`, `12`–`16` + repo Domain Plugins, benching web roles `09`–`11` unless a deployed web site is explicitly audited).
 - **Dual-Layer Split (Architecture vs. Execution)**:
   - **Roundtable / Human (`human:architecture`)**: Decides language semantics, ABI contracts, cross-repo boundaries, governance redlines, and roadmap trade-offs.

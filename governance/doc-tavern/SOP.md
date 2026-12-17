@@ -1,4 +1,4 @@
-# Doc Tavern Adversarial Review SOP (v4 — Org-Wide SSOT)
+# Doc Tavern Adversarial Review SOP (v4.1 — Org-Wide SSOT)
 
 ## 简体中文
 
@@ -10,9 +10,10 @@
 2. 开题发布主楼后，**立即锁定（Lock）该 Discussion**。锁定后外部访客完全公开只读，仅具备 `Write` / `Maintain` / `Admin` 权限的维护者与 AI 助理账号可继续追加辩论楼层。
 3. 每次聚焦 1 个明确审计目标（1 份/组中英文配对文档，或 1 项专项治理/ABI/密码/能力/形式化/CI 审计主题），正文保持干净克制，仅在页尾附一条指向对应酒馆 Discussion 的审计溯源链接。
 
-### 二、双模式调度、17 角色总池与领域插件协议
+### 二、三模式调度、22 角色总池与领域插件协议（v4.1）
 
-- **17 角色总池**：3 位必选底座锚点（`00_dispatch_router`、`01_tavern_keeper`、`07_fact_checker`）+ 14 位可选刺头（6 位通用底座刺头 `02`–`06`/`08`、3 位 Web/站点预留刺头 `09`–`11`、5 位系统/ABI/密码/能力/形式化/嵌入式专项刺头 `12`–`16`）。
+- **22 角色总池（v4.1）**：3 位必选底座锚点（`00_dispatch_router`、`01_tavern_keeper`、`07_fact_checker`）+ 19 位可选刺头（6 位通用底座刺头 `02`–`06`/`08`、3 位 Web/站点预留刺头 `09`–`11`、5 位系统/ABI/密码/能力/形式化/嵌入式专项刺头 `12`–`16`、4 位扩展工程/Web/产物管线刺头 `17`–`20`，以及 **`21` 组织控制面与多仓协调官（Org Control-Plane & Multi-Repo Coordinator）**）。
+- **组织联席议会模式（Org Joint Council Mode，v4.1 新增）**：当审计跨越多个 `fermix-lang` 仓库（如 `.github` 可复用工作流、跨仓 SHA 同步、权限最小化与 Domino 刷新链）时，激活 `21` 组织控制面与多仓协调官进行跨仓契约核对与联席裁决。
 - **动态路由模式（Dynamic Routing，默认）**：
   - 由 **`00_dispatch_router`（前置路由专家）** 在主楼（Floor 0）先扫描目标仓库、改动文件面与真实风险，按 [personas/00_dispatch_router.md](personas/00_dispatch_router.md) 中的**表面路由矩阵**输出《派单清单》（明确写清激活角色、轮休角色、共激活配对与前置探针结果）。
   - 采用 **双层圆桌架构**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）：以 **组织级必选底座（`00_dispatch_router` + 必选 `07_fact_checker` + 必选 `01_tavern_keeper`）** 为核心，按改动风险动态激活通用刺头（`02`–`06`、`08`）、系统专项刺头（`12`–`16`）与目标仓库 Domain Plugin——**不写死人数下限或上限**（单一窄改动可只派 1 位刺头，复杂跨面改动也可按需多派；唯一约束是每位激活角色必须对应一项具体风险，绝不凑数）。`07_fact_checker` 与 `01_tavern_keeper` 永远必选，不可轮休。
@@ -50,13 +51,14 @@
 
 ---
 
-## English Protocol (v4 — Org-Wide SSOT)
+## English Protocol (v4.1 — Org-Wide SSOT)
 
 Hosted in `fermix-lang/.github/governance/doc-tavern/SOP.md`, this SOP is the single authoritative governance protocol for all 5 `fermix-lang` repositories (`.github`, `fermix`, `fermix-formal`, `fermix-wheels`, and `fermix-os`).
 
 1. **Public Read-Only Debate Channel**: Open one thread per audit target in the `Doc Tavern (文档酒馆)` Announcement category under [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) (`.github` and `fermix-formal` share this host channel) and **lock it immediately** so external readers have transparent read-only access while maintainers and authorized assistant accounts post structured debate floors.
-2. **Dual Dispatch Modes, 17-Role Pool, Co-Activation & Pre-flight Probes (Floor 0)**:
-   - **17-Role Pool**: 3 mandatory anchors (`00`, `01`, `07`) + 14 selectable critics (6 base critics `02`–`06`/`08`, 3 web-surface critics `09`–`11`, and 5 systems/ABI/crypto/capability/formal/embedded critics `12`–`16`).
+2. **Three Dispatch Modes, 22-Role Pool (v4.1), Co-Activation & Pre-flight Probes (Floor 0)**:
+   - **22-Role Pool (v4.1)**: 3 mandatory anchors (`00`, `01`, `07`) + 19 selectable critics (6 base critics `02`–`06`/`08`, 3 web-surface critics `09`–`11`, 5 systems/ABI/crypto/capability/formal/embedded critics `12`–`16`, 4 extended web/architecture/pipeline critics `17`–`20`, and **`21` Org Control-Plane & Multi-Repo Coordinator**).
+   - **Org Joint Council Mode (v4.1)**: Invoked for multi-repo control-plane audits, reusable workflow supply-chain hardening, and cross-repo pin/refresh governance, activating Persona `21` (Org Control-Plane & Multi-Repo Coordinator).
    - **Dynamic Routing Mode (Default)**: `00_dispatch_router` inspects the target repo/diff against the Surface Routing Matrix in [personas/00_dispatch_router.md](personas/00_dispatch_router.md) and publishes a Dispatch Manifest using the two-layer architecture in [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md): the org-wide anchors (`00_dispatch_router` + mandatory `07_fact_checker` + mandatory `01_tavern_keeper`) plus whichever base critics (`02`–`06`, `08`), systems critics (`12`–`16`), and Repo Domain Plugins concrete risk warrants—**no hardcoded headcount floor or cap** (every activated critic must hunt a concrete risk). `07_fact_checker` and `01_tavern_keeper` are always mandatory.
    - **Mandatory Co-Activation Pairs**: Pair **`12` + `16`** on ABI/FFI changes, **`13` + `14`** on signing/package changes, and **`14` + `15`** on capability/formal changes (`09`+`10` and `10`+`11` apply on web surfaces).
    - **"No Data, No Mic" Pre-flight Probes**: Critics `08` and `12`–`16` (and web roles `09`–`11`) cannot speak without completed Floor-0 probe artifacts:

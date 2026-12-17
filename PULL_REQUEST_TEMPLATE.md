@@ -1,8 +1,11 @@
 <!-- PR Title: use English Conventional Commits, e.g. feat(check): enforce definition-site generic bounds -->
 
-## 简体中文
+<details>
+<summary>简体中文</summary>
 
 <!-- 用简体中文简述改了什么、为什么改、对外或对工作流/编译器的影响，方便维护者在桌面端和移动端直接阅读拍板 -->
+
+</details>
 
 ## Summary
 

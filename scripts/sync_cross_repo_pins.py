@@ -55,7 +55,7 @@ FORMAL_SHA_RE = re.compile(
     r"""(?m)^(\s*FERMIX_FORMAL_SHA\s*=\s*["'])([0-9a-f]{40}|[0-9a-f]{64})(["'].*)$"""
 )
 ORG_WORKFLOW_USES_RE = re.compile(
-    r"(?m)^(\s*-?\s*uses:\s*fermix-lang/\.github/\.github/workflows/[^\s@#]+@)([0-9a-f]{40}|[0-9a-f]{64})(.*)$"
+    r"(?m)^(\s*-?\s*uses:\s*fermix-lang/\.github/\.github/(?:workflows|actions)/[^\s@#]+@)([0-9a-f]{40}|[0-9a-f]{64})(.*)$"
 )
 CONTROL_PLANE_REF_RE = re.compile(
     r"(?m)^(\s*control_plane_ref:\s*)([0-9a-f]{40}|[0-9a-f]{64})(.*)$"
@@ -226,12 +226,14 @@ def apply_repo_updates(repo: str, repo_dir: Path, refs: UpstreamRefs) -> list[st
 def build_pr_body(repo: str, refs: UpstreamRefs, changed_files: list[str]) -> str:
     files_md = "\n".join(f"- `{p}`" for p in changed_files)
     return (
-        "## 简体中文\n\n"
+        "<details>\n"
+        "<summary>简体中文</summary>\n\n"
         f"由 `fermix-lang/.github` 自动同步 `{ORG}/{repo}` 的跨仓 SHA 固定值至最新 `main`：\n"
         f"- `fermix-lang/fermix`: `{refs.fermix_sha}`\n"
         f"- `fermix-lang/fermix-formal`: `{refs.fermix_formal_sha}`\n"
         f"- `fermix-lang/.github`: `{refs.org_github_sha}`\n\n"
         f"变更文件：\n{files_md}\n\n"
+        "</details>\n\n"
         "## Summary\n\n"
         f"Automated cross-repo SHA pin sync for `{ORG}/{repo}` to latest `main`:\n"
         f"- `fermix-lang/fermix`: `{refs.fermix_sha}`\n"

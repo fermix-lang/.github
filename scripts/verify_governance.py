@@ -446,23 +446,26 @@ def check_pr_metadata(
             "(e.g. `docs(profile): ...`)."
         )
     if pr_body:
-        zh_match = re.search(r"(?m)^##\s+简体中文\s*$", pr_body)
-        has_collapsed_zh = bool(
-            re.search(r"(?m)^\s*<details\b[^>]*>\s*<summary>\s*简体中文\s*</summary>", pr_body)
+        details_zh_match = re.search(
+            r"(?ms)^\s*<details\b[^>]*>\s*<summary>\s*简体中文\s*</summary>.*?</details>",
+            pr_body,
         )
-        if has_collapsed_zh:
+        legacy_zh_match = re.search(r"(?m)^##\s+简体中文\s*$", pr_body)
+        zh_match = details_zh_match or legacy_zh_match
+        if zh_match is None:
             errors.append(
-                "PR body must use a plain `## 简体中文` heading instead of "
-                "`<details><summary>简体中文</summary>`."
+                "PR body must include a `<details><summary>简体中文</summary>` section "
+                "(or legacy `## 简体中文` heading) before `## Summary`."
             )
-        elif zh_match is None:
-            errors.append("PR body must include a top-level `## 简体中文` section.")
         if "## Summary" not in pr_body:
             errors.append("PR body must include an English `## Summary` section.")
         elif zh_match is not None:
             en_pos = pr_body.index("## Summary")
             if zh_match.start() > en_pos:
-                errors.append("PR body must place `## 简体中文` before `## Summary`.")
+                errors.append(
+                    "PR body must place `<details><summary>简体中文</summary>` "
+                    "(or legacy `## 简体中文`) before `## Summary`."
+                )
         if "## Verification" not in pr_body or "- [" not in pr_body:
             errors.append("PR body must include a `## Verification` checklist with checkboxes.")
 

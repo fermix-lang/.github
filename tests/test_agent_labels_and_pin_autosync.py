@@ -217,6 +217,7 @@ class SyncCrossRepoPinsTests(unittest.TestCase):
             (fermix_dir / "ssot").mkdir(parents=True)
             (fermix_dir / ".github" / "workflows" / "pr-governance.yml").write_text(
                 f"uses: fermix-lang/.github/.github/workflows/pr-governance.yml@{old_org}\n"
+                f"      - uses: fermix-lang/.github/.github/actions/ci-route@{old_org}\n"
                 f"control_plane_ref: {old_org}\n",
                 encoding="utf-8",
             )
@@ -271,6 +272,19 @@ class SyncCrossRepoPinsTests(unittest.TestCase):
                 },
             )
             self.assertIn("1" * 40, (os_dir / "tests" / "test_desktop_d4.py").read_text())
+            rewritten_pr_gov = (
+                fermix_dir / ".github" / "workflows" / "pr-governance.yml"
+            ).read_text(encoding="utf-8")
+            self.assertIn(
+                f"fermix-lang/.github/.github/actions/ci-route@{new_refs.org_github_sha}",
+                rewritten_pr_gov,
+            )
+            pr_body = scsp.build_pr_body("fermix", new_refs, changed_fermix)
+            self.assertIn("<details>\n<summary>简体中文</summary>", pr_body)
+            self.assertLess(
+                pr_body.index("<summary>简体中文</summary>"),
+                pr_body.index("## Summary"),
+            )
 
 
 if __name__ == "__main__":

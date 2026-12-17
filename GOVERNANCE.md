@@ -21,7 +21,7 @@ As external contributors become regular maintainers of the compiler, standard li
 
 1. **Wheel-Driven Stress Testing**: Real-world systems wheels (crypto, codecs, protocols, ABI gateways) serve as first-class compiler verification workloads under C23 (ASan + UBSan); the `fermix` core repository separately validates its C/Rust interoperability examples against zero-`unsafe` Rust hosts. Compiler gaps uncovered by wheels must be recorded as minimal reproductions and fixed directly rather than silently bypassed.
 2. **ADR-First Architecture**: Significant language, ABI, compiler pipeline, or multi-repo boundary changes require a concise ADR in `docs/DECISIONS.md` (and `docs/DECISIONS.en.md`) before implementation.
-3. **Mechanical Gates & Supply-Chain Hygiene**: All third-party GitHub Actions must be pinned to 40-character commit SHAs with minimal `permissions:`, PR titles must follow English Conventional Commits, and PR descriptions must lead with a plain `## 简体中文` section before `## Summary`.
+3. **Mechanical Gates & Supply-Chain Hygiene**: All third-party GitHub Actions must be pinned to 40-character commit SHAs with minimal `permissions:`, PR titles must follow English Conventional Commits, and PR descriptions must lead with a `<details><summary>简体中文</summary>` block before `## Summary`.
 4. **Two-Tier SSOT & Drift Governance**:
    - **CI/CD Hard Gates**: Every repository mechanically enforces its own local SSOT invariants in CI (`SPEC.md` diagnostics & ABI version ↔ `README*.md`, `bootstrap/stage1/` CLI & stdlib inventory, `wheels/` & `kernel/src/` inventories, relative link hygiene, and commit-SHA Action pinning).
    - **Cross-Repo SSOT Soft Governance**: Cross-repository live counts and milestones are refreshed automatically into `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks via `sync_org_profile.py` (`org-sync.yml`), paired with `sync_roadmap_drift.py` and PR checklist sync to surface drift early without blocking sibling-repo merges.
@@ -53,7 +53,7 @@ As external contributors become regular maintainers of the compiler, standard li
 
 1. **以造真实基建检验编译器**：用纯 Fermix 编写的真实系统轮子（密码学、编解码、协议状态机、跨语言网关）在 C23（ASan + UBSan）下作为一等压测载荷，C/Rust 互操作示例则在 `fermix` 主仓单独使用零 `unsafe` Rust 宿主验证；造轮子暴露出的任何编译器缺陷严禁静默绕过，必须保留最小复现并彻底修复。
 2. **先 ADR 后大改**：涉及语言语义、ABI、编译管线或跨仓契约的重大调整，须先在 `docs/DECISIONS.md`（及 `.en.md`）记录三句式 ADR。
-3. **机械门禁与供应链底线**：全部第三方 GitHub Actions 必须锁定 40 位完整 Commit SHA 并声明最小权限 `permissions:`；PR 标题使用英文 Conventional Commits，正文顶部使用原生 `## 简体中文` 章节（禁止套 `<details>`）置于 `## Summary` 之前。
+3. **机械门禁与供应链底线**：全部第三方 GitHub Actions 必须锁定 40 位完整 Commit SHA 并声明最小权限 `permissions:`；PR 标题使用英文 Conventional Commits，正文顶部使用 `<details><summary>简体中文</summary>` 折叠块置于 `## Summary` 之前。
 4. **双层 SSOT 与防漂移治理（硬约束 + 软约束联动）**：
    - **CI/CD 硬约束**：各仓库在 CI 中机械锁死本地单一真源（`SPEC.md` 错误码与 ABI 版本 ↔ `README*.md`、`bootstrap/stage1/` CLI 与标准库清单、`wheels/` 与 `kernel/src/` 清单、本地链接有效性及 Actions SHA 锁定）。
    - **跨仓 SSOT 软约束**：跨仓库实时指标与路线图状态通过 `sync_org_profile.py`（`org-sync.yml`）自动刷新至 `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` 托管区块，并配合 `sync_roadmap_drift.py` 与 PR checklist 同步及时暴露文档漂移，避免阻塞兄弟仓库合入。

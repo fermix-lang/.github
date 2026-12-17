@@ -48,7 +48,7 @@ FORMAL_SHA_RE = re.compile(
     r"""(?m)^\s*FERMIX_FORMAL_SHA\s*=\s*["']([0-9a-f]{40}|[0-9a-f]{64})["']"""
 )
 ORG_WORKFLOW_USES_RE = re.compile(
-    r"^\s*-?\s*uses:\s*(fermix-lang/\.github/\.github/workflows/[^\s@#]+)@([^\s#]+)"
+    r"^\s*-?\s*uses:\s*(fermix-lang/\.github/\.github/(?:workflows|actions)/[^\s@#]+)@([^\s#]+)"
 )
 
 ReportFormat = Literal["markdown", "json"]
@@ -320,7 +320,11 @@ def audit_pin_drift(
     manifest = snapshot.manifest
 
     # 1. TOOLCHAIN.toml alignment across fermix-wheels and fermix-os
-    expected_toolchain_sha = manifest.fermix_sha if manifest is not None else None
+    expected_toolchain_sha = (
+        manifest.fermix_sha
+        if manifest is not None and manifest.fermix_sha is not None
+        else snapshot.fermix_main_sha
+    )
     if expected_toolchain_sha is not None:
         for repo in TOOLCHAIN_REPOS:
             actual = snapshot.toolchain_refs.get(repo)
