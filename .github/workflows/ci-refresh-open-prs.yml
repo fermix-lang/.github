@@ -18,6 +18,16 @@ on:
         required: false
         type: string
         default: main
+      domino_mode:
+        description: Advance at most max_domino_refreshes unblocked BEHIND PR(s) per base push
+        required: false
+        type: boolean
+        default: true
+      max_domino_refreshes:
+        description: Maximum number of BEHIND PRs to advance per push in Domino mode
+        required: false
+        type: number
+        default: 1
     secrets:
       ci_bot_token:
         description: Optional fine-grained token to auto-update PR branches via GitHub API
@@ -25,8 +35,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
-  actions: write
 
 jobs:
   refresh-open-prs:
@@ -60,6 +68,8 @@ jobs:
           REPO: ${{ github.repository }}
           BASE_BRANCH: ${{ inputs.base_branch }}
           CI_WORKFLOW: ${{ inputs.ci_workflow }}
+          DOMINO_MODE: ${{ inputs.domino_mode }}
+          MAX_DOMINO_REFRESHES: ${{ inputs.max_domino_refreshes }}
           TARGET_SHA: ${{ github.sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
@@ -69,7 +79,7 @@ jobs:
             --state open \
             --base "$BASE_BRANCH" \
             --limit 100 \
-            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable)
+            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,body,mergeStateStatus,autoMergeRequest)
 
           mapfile -t open_prs < <(printf '%s' "$prs_json" | python3 -c '
           import json, sys
@@ -91,11 +101,85 @@ jobs:
             exit 0
           fi
 
+          # Extract Blocked by #N / Depends on #N refs and check open/closed state (fail-closed)
+          declare -A ref_state_cache=()
+          declare -A open_blockers_csv=()
+          open_blockers_json="{}"
+
+          while IFS=$'\t' read -r pr_num refs_csv; do
+            [ -n "$pr_num" ] || continue
+            [ -n "$refs_csv" ] || continue
+            open_list=()
+            IFS=',' read -ra ref_nums <<< "$refs_csv"
+            for ref_n in "${ref_nums[@]}"; do
+              [ -n "$ref_n" ] || continue
+              if [ -z "${ref_state_cache[$ref_n]+x}" ]; then
+                if state=$(gh api "repos/${REPO}/issues/${ref_n}" --jq .state 2>/dev/null); then
+                  ref_state_cache[$ref_n]="${state,,}"
+                else
+                  # Fail-closed: treat API errors as open/blocked
+                  ref_state_cache[$ref_n]="open"
+                fi
+              fi
+              if [ "${ref_state_cache[$ref_n]}" != "closed" ]; then
+                open_list+=("$ref_n")
+              fi
+            done
+            if [ "${#open_list[@]}" -gt 0 ]; then
+              csv=$(IFS=','; echo "${open_list[*]}")
+              open_blockers_csv[$pr_num]="$csv"
+              open_blockers_json=$(OPEN_BLOCKERS_JSON="$open_blockers_json" PR_NUM="$pr_num" CSV="$csv" python3 -c '
+          import json, os
+          data = json.loads(os.environ["OPEN_BLOCKERS_JSON"])
+          data[os.environ["PR_NUM"]] = [int(x) for x in os.environ["CSV"].split(",") if x]
+          print(json.dumps(data))
+          ')
+            fi
+          done < <(printf '%s' "$prs_json" | python3 -c '
+          import json, sys
+          sys.path.insert(0, ".fermix-control-plane/scripts")
+          import pr_refresh_policy as policy
+          for pr in json.load(sys.stdin):
+              if pr.get("isCrossRepository"):
+                  continue
+              refs = policy.extract_blocked_by_refs(pr.get("body") or "")
+              if refs:
+                  print(f"{pr[\"number\"]}\t" + ",".join(str(r) for r in refs))
+          ')
+
+          declare -A domino_selected=()
+          if [ "${DOMINO_MODE}" = "true" ]; then
+            domino_json=$(PRS_JSON="$prs_json" OPEN_BLOCKERS_JSON="$open_blockers_json" MAX_DOMINO="$MAX_DOMINO_REFRESHES" python3 -c '
+          import json, os
+          payload = {
+              "prs": json.loads(os.environ["PRS_JSON"]),
+              "open_blockers_by_pr": json.loads(os.environ["OPEN_BLOCKERS_JSON"]),
+              "max_domino_refreshes": int(float(os.environ.get("MAX_DOMINO", "1"))),
+          }
+          print(json.dumps(payload))
+          ' | python3 .fermix-control-plane/scripts/pr_refresh_policy.py --select-domino)
+            while IFS= read -r d_pr; do
+              [ -n "$d_pr" ] || continue
+              domino_selected[$d_pr]="true"
+            done < <(printf '%s' "$domino_json" | python3 -c '
+          import json, sys
+          for n in json.load(sys.stdin):
+              print(n)
+          ')
+            echo "Domino mode enabled (max=${MAX_DOMINO_REFRESHES}): selected PR(s) = ${domino_json}"
+          fi
+
           short_sha="${TARGET_SHA:0:7}"
           marker="<!-- gate-refresh:${short_sha} -->"
 
           for row in "${open_prs[@]}"; do
             IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable <<< "$row"
+            blockers="${open_blockers_csv[$pr_num]:-}"
+            if [ -n "$blockers" ]; then
+              echo "PR #${pr_num} (${head_ref}) skipped (blocked-by-open-ref: #${blockers//,/, #})."
+              continue
+            fi
+
             git fetch --no-tags origin "+refs/heads/${head_ref}:refs/remotes/origin/${head_ref}" >/dev/null 2>&1 || true
 
             if git merge-base --is-ancestor "$TARGET_SHA" "$head_oid" 2>/dev/null; then
@@ -110,20 +194,34 @@ jobs:
               --base-ref "$TARGET_SHA" \
               --pr-head "$head_oid" \
               --draft "$is_draft" \
-              --mergeable "$mergeable")
+              --mergeable "$mergeable" \
+              --open-blockers "$blockers")
 
             should_refresh=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print("true" if json.load(sys.stdin)["should_refresh"] else "false")')
             reason=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["reason"])')
+            is_domino="${domino_selected[$pr_num]:-false}"
 
-            if [ "$should_refresh" != "true" ]; then
+            if [ "$should_refresh" != "true" ] && [ "$is_domino" != "true" ]; then
               echo "PR #${pr_num} (${head_ref}) skipped (${reason})."
               continue
             fi
 
+            refresh_kind="gate-impacted"
+            if [ "$is_domino" = "true" ] && [ "$should_refresh" = "true" ]; then
+              refresh_kind="domino-head+gate-impacted"
+            elif [ "$is_domino" = "true" ]; then
+              refresh_kind="domino-head"
+            fi
+
             if [ "$USING_BOT_TOKEN" = "true" ]; then
-              echo "Updating PR #${pr_num} (${head_ref}) branch with ${BASE_BRANCH}..."
+              echo "Updating PR #${pr_num} (${head_ref}) branch with ${BASE_BRANCH} [${refresh_kind}]..."
               gh api -X PUT "repos/${REPO}/pulls/${pr_num}/update-branch" \
                 -f expected_head_sha="$head_oid" >/dev/null || true
+              continue
+            fi
+
+            if [ "$should_refresh" != "true" ]; then
+              echo "PR #${pr_num} (${head_ref}) selected as ${refresh_kind}, but ci_bot_token is not configured; skipping branch update."
               continue
             fi
 

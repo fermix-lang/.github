@@ -465,6 +465,68 @@ class WorkflowAndActionInvariantsTests(unittest.TestCase):
             "github-script body must read inputs from process.env, not ${{ ... }}",
         )
 
+    def test_reusable_pr_comment_enforces_pr_ownership_and_scoped_permissions(self) -> None:
+        text = REUSABLE_PR_COMMENT_PATH.read_text(encoding="utf-8")
+        # Top-level permissions must be strictly read-only (`contents: read`)
+        top_perm_match = re.search(
+            r"(?ms)^permissions:\n((?:  [^\n]+\n)+)",
+            text,
+        )
+        self.assertIsNotNone(top_perm_match)
+        assert top_perm_match is not None
+        self.assertEqual(top_perm_match.group(1).strip(), "contents: read")
+
+        # Fail-closed PR ownership guard via workflow_run API
+        self.assertIn("RUN_ID: ${{ inputs.run-id }}", text)
+        self.assertIn("github.rest.actions.getWorkflowRun", text)
+        self.assertIn("runData.pull_requests", text)
+        self.assertIn("github.rest.pulls.get", text)
+        self.assertIn("head_sha", text)
+        self.assertIn("prOwnershipVerified", text)
+
+    def test_setup_elan_action_and_hardened_workflows(self) -> None:
+        setup_elan_path = ROOT / ".github" / "actions" / "setup-elan" / "action.yml"
+        _assert_no_duplicate_yaml_keys(setup_elan_path)
+        elan_text = setup_elan_path.read_text(encoding="utf-8")
+        self.assertIn("using: composite", elan_text)
+        self.assertIn("a39a93da45933cf1244b1cda1a300b5804366a15", elan_text)
+        self.assertIn(
+            "4e745b036b1b79a11c88efd607032cf10bf81ed51eada7a8428078975cb26727",
+            elan_text,
+        )
+        self.assertIn("sha256sum -c -", elan_text)
+        run_blocks = _extract_block_scalars(elan_text, "run")
+        self.assertEqual(len(run_blocks), 1)
+        self.assertNotIn("${{", run_blocks[0])
+
+        # Verify all 6 hardened workflows declare strictly `contents: read` at top level
+        for wf_name in (
+            "_reusable-pr-comment.yml",
+            "_reusable-release.yml",
+            "ci-refresh-open-prs.yml",
+            "org-sync.yml",
+            "sync-agent-labels.yml",
+            "sync-issue-checklist.yml",
+        ):
+            wf_path = ROOT / ".github" / "workflows" / wf_name
+            _assert_no_duplicate_yaml_keys(wf_path)
+            wf_text = wf_path.read_text(encoding="utf-8")
+            m = re.search(r"(?ms)^permissions:\n((?:  [^\n]+\n)+)", wf_text)
+            self.assertIsNotNone(m, f"{wf_name}: missing top-level permissions")
+            assert m is not None
+            self.assertEqual(
+                m.group(1).strip(),
+                "contents: read",
+                f"{wf_name}: top-level permissions must be strictly contents: read",
+            )
+
+        # Verify sync-agent-labels wires --sync-review-impact-labels
+        sal_wf = (ROOT / ".github" / "workflows" / "sync-agent-labels.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("sync_review_impact_labels:", sal_wf)
+        self.assertIn("--sync-review-impact-labels", sal_wf)
+
 
 if __name__ == "__main__":
     unittest.main()

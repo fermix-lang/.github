@@ -15,7 +15,7 @@ This repository is the **organization control plane** for all 5 `fermix-lang` re
   - Never use `pull_request_target`.
 - **PR Metadata Contract**:
   - English Conventional Commit PR title (e.g. `feat(governance): ...`, `docs(profile): ...`).
-  - Bilingual PR body with plain `## 简体中文` heading before `## Summary`, plus `## Verification` containing `- [x]` checkboxes.
+  - Bilingual PR body with `<details><summary>简体中文</summary>` block before `## Summary`, plus `## Verification` containing `- [x]` checkboxes.
   - `feat`/`fix`/`perf` PRs must include a tracking reference (`Refs: #N`, `Refs fermix-lang/<repo>#N`, `Fixes #N`, `Check: #N ...`, or `Tracking: none`).
 
 ## 2. Org-Wide Doc Tavern SSOT

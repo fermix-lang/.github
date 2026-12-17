@@ -65,7 +65,7 @@ flowchart LR
   - `fermix#160` 单调前缀协议见证表（PWT），推进 ABI `v1.0.0-beta.2` 加固。
   - `fermix#162` Stage-1 发布二进制 strip 后体积降至 `690.36 KiB`（仍处于 `768 KiB` 预算内）。
   - `fermix#163` `@export` 弹性泛型 VWT 字典（resilient generics）。
-  - `fermix-formal` 已扩展至 27 个 `.lean` 模块。
+  - `fermix-formal` 已扩展至 38 个 `.lean` 模块。
 - **Next（近期推进）**：自举 `fmt` 与 JSON-RPC `lsp` 及 VS Code 扩展增强，以及 UEFI 桌面与中文终端打磨。
 - **Later（远期演进）**：结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
 
@@ -79,8 +79,8 @@ flowchart LR
 #### 生态实时快照（跨仓 SSOT）
 
 - **发行版与编译器 ABI**：`v1.0.0-beta.1` · `ABI v1.0.0-beta.1 (1.0.0-beta.1)`（`"FMX1"`）· `2` 个 Stage-1 标准库模块（`bootstrap/stage1/stdlib_*.fmx`）
-- **形式化证明（Lean 4）**：`25` 个已验证 `.lean` 模块（[`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal)）
-- **纯 Fermix 系统轮子**：`42` 个已验证轮子（[`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels)）
+- **形式化证明（Lean 4）**：`38` 个已验证 `.lean` 模块（[`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal)）
+- **纯 Fermix 系统轮子**：`59` 个已验证轮子（[`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels)）
 - **裸机内核模块**：`27` 个纯 Fermix 模块（[`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src)）
 
 #### 开放中的社区讨论（Discussions）
@@ -88,9 +88,6 @@ flowchart LR
 - [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/fermix-lang/fermix/discussions/63) · `General`
 - [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
 
-#### 开放中的工程与轮子压测悬赏（Issues）
-
-- [fermix#31 — feat(stage1): migrate fmt and JSON-RPC lsp into fermix1 and enhance VS Code extension](https://github.com/fermix-lang/fermix/issues/31) · `help wanted`
 
 _本区块由 `fermix-lang` 组织下所有公开仓库的 Discussions 与 Issues 自动刷新。_
 <!-- AUTO:END -->

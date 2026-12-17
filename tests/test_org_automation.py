@@ -303,6 +303,116 @@ class PrRefreshPolicyTests(unittest.TestCase):
         self.assertEqual(decision.reason, "gate-impacted")
         self.assertEqual(decision.matched_scopes, ("all",))
 
+    def test_evaluate_pr_refresh_skips_when_open_blockers_present(self) -> None:
+        decision = refresh.evaluate_pr_refresh(
+            [".github/workflows/ci.yml"],
+            ["scripts/sync_org_profile.py"],
+            open_blockers=(42,),
+        )
+        self.assertFalse(decision.should_refresh)
+        self.assertEqual(decision.reason, "blocked-by-open-ref")
+
+    def test_extract_blocked_by_refs_parses_multiline_and_ignores_code_fences(self) -> None:
+        body = (
+            "## Summary\n"
+            "Blocked by #12, #15 and #18\n"
+            "depends on: #9\n"
+            "```md\n"
+            "Blocked by #999\n"
+            "Depends on #888\n"
+            "```\n"
+            "~~~text\n"
+            "Blocked by #777\n"
+            "~~~\n"
+            "Also DEPENDS ON #15 / #21\n"
+        )
+        self.assertEqual(refresh.extract_blocked_by_refs(body), (9, 12, 15, 18, 21))
+        self.assertEqual(refresh.extract_blocked_by_refs(""), ())
+
+    def test_select_domino_refresh_targets_prioritizes_auto_merge_and_skips_ineligible(
+        self,
+    ) -> None:
+        prs = [
+            {
+                "number": 10,
+                "isDraft": True,
+                "isCrossRepository": False,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BEHIND",
+                "autoMergeRequest": {"enabledAt": "2026-12-17T00:00:00Z"},
+            },
+            {
+                "number": 11,
+                "isDraft": False,
+                "isCrossRepository": True,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BEHIND",
+                "auto_merge": True,
+            },
+            {
+                "number": 12,
+                "isDraft": False,
+                "isCrossRepository": False,
+                "mergeable": "CONFLICTING",
+                "mergeStateStatus": "BEHIND",
+                "auto_merge": True,
+            },
+            {
+                "number": 13,
+                "isDraft": False,
+                "isCrossRepository": False,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BEHIND",
+                "auto_merge": True,
+            },
+            {
+                "number": 14,
+                "isDraft": False,
+                "isCrossRepository": False,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "auto_merge": True,
+            },
+            {
+                "number": 15,
+                "isDraft": False,
+                "isCrossRepository": False,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BEHIND",
+                "auto_merge": False,
+            },
+            {
+                "number": 20,
+                "isDraft": False,
+                "isCrossRepository": False,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BEHIND",
+                "autoMergeRequest": {"enabledAt": "2026-12-17T01:00:00Z"},
+            },
+            {
+                "number": 18,
+                "isDraft": False,
+                "isCrossRepository": False,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "BEHIND",
+                "auto_merge": True,
+            },
+        ]
+        # PR #13 has an open blocker so it must be skipped; #18 beats #20 (both auto_merge) and #15.
+        selected_one = refresh.select_domino_refresh_targets(
+            prs, open_blockers_by_pr={13: [7]}, max_domino_refreshes=1
+        )
+        self.assertEqual(selected_one, (18,))
+
+        selected_all = refresh.select_domino_refresh_targets(
+            prs, open_blockers_by_pr={13: [7]}, max_domino_refreshes=5
+        )
+        self.assertEqual(selected_all, (18, 20, 15))
+        self.assertEqual(
+            refresh.select_domino_refresh_targets(prs, max_domino_refreshes=0),
+            (),
+        )
+
 
 class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
     def test_verify_docs_passes_on_workspace(self) -> None:

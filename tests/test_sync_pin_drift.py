@@ -52,9 +52,11 @@ class SyncPinDriftParsersTests(unittest.TestCase):
             f"      - uses: actions/checkout@{SHA_A}\n"
             "      - uses: fermix-lang/.github/.github/workflows/"
             f"sync-issue-checklist.yml@{SHA_STALE}\n"
+            "      - uses: fermix-lang/.github/.github/actions/"
+            f"ci-route@{SHA_STALE}\n"
         )
         pins = pin_drift.extract_org_workflow_pins("fermix", "pr-governance.yml", yml)
-        self.assertEqual(len(pins), 2)
+        self.assertEqual(len(pins), 3)
         self.assertEqual(
             (pins[0].repo, pins[0].workflow, pins[0].sha, pins[0].line),
             ("fermix", "pr-governance.yml", SHA_C, 4),
@@ -65,6 +67,14 @@ class SyncPinDriftParsersTests(unittest.TestCase):
                 "fermix-lang/.github/.github/workflows/sync-issue-checklist.yml",
                 SHA_STALE,
                 8,
+            ),
+        )
+        self.assertEqual(
+            (pins[2].target, pins[2].sha, pins[2].line),
+            (
+                "fermix-lang/.github/.github/actions/ci-route",
+                SHA_STALE,
+                9,
             ),
         )
 
@@ -241,7 +251,7 @@ class SyncPinDriftAuditTests(unittest.TestCase):
 
     def test_detects_peer_toolchain_divergence_without_manifest(self) -> None:
         snapshot = pin_drift.RepoPinSnapshot(
-            fermix_main_sha=SHA_A,
+            fermix_main_sha=None,
             fermix_formal_main_sha=SHA_B,
             org_github_main_sha=SHA_C,
             manifest=None,
@@ -257,6 +267,33 @@ class SyncPinDriftAuditTests(unittest.TestCase):
         self.assertEqual(len(report.findings), 1)
         self.assertEqual(report.findings[0].category, "toolchain")
         self.assertIn("divergence", report.findings[0].message)
+
+    def test_detects_toolchain_drift_against_fermix_main_sha_when_manifest_fermix_sha_is_none(
+        self,
+    ) -> None:
+        manifest = pin_drift.ManifestPins(
+            fermix_sha=None,
+            fermix_formal_sha=SHA_B,
+            org_github_sha=SHA_C,
+        )
+        snapshot = pin_drift.RepoPinSnapshot(
+            fermix_main_sha=SHA_A,
+            fermix_formal_main_sha=SHA_B,
+            org_github_main_sha=SHA_C,
+            manifest=manifest,
+            toolchain_refs={
+                "fermix-wheels": SHA_STALE,
+                "fermix-os": SHA_STALE,
+            },
+            fermix_formal_sha_in_fermix=SHA_B,
+            workflow_pins=(),
+        )
+        report = pin_drift.audit_pin_drift(snapshot, manifest_source="fermix/ssot/manifest.json")
+        self.assertTrue(report.has_drift)
+        self.assertEqual(report.expected_toolchain_sha, SHA_A)
+        self.assertEqual(len(report.findings), 2)
+        self.assertEqual([f.repo for f in report.findings], ["fermix-wheels", "fermix-os"])
+        self.assertTrue(all(f.expected == SHA_A for f in report.findings))
 
     def test_cli_strict_exit_codes_and_deterministic_json_output(self) -> None:
         buf_clean = io.StringIO()

@@ -1,0 +1,40 @@
+name: Setup Elan (Pinned)
+description: Install the Lean 4 elan toolchain manager from a commit-pinned, SHA-256-verified elan-init.sh script.
+
+inputs:
+  default-toolchain:
+    description: Default Lean toolchain passed to elan-init.sh (use 'none' to defer to lean-toolchain)
+    required: false
+    default: 'none'
+  args:
+    description: Optional extra whitespace-separated arguments passed to elan-init.sh
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Download, verify SHA-256, and install elan
+      shell: bash
+      env:
+        ELAN_DEFAULT_TOOLCHAIN: ${{ inputs.default-toolchain }}
+        ELAN_INIT_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        ELAN_COMMIT="a39a93da45933cf1244b1cda1a300b5804366a15"
+        EXPECTED_SHA256="4e745b036b1b79a11c88efd607032cf10bf81ed51eada7a8428078975cb26727"
+        ELAN_URL="https://raw.githubusercontent.com/leanprover/elan/${ELAN_COMMIT}/elan-init.sh"
+
+        tmp_script="$(mktemp)"
+        trap 'rm -f "${tmp_script}"' EXIT
+
+        curl -fsSL --proto '=https' --tlsv1.2 "${ELAN_URL}" -o "${tmp_script}"
+        printf '%s  %s\n' "${EXPECTED_SHA256}" "${tmp_script}" | sha256sum -c -
+
+        extra_args=()
+        if [ -n "${ELAN_INIT_ARGS}" ]; then
+          read -r -a extra_args <<< "${ELAN_INIT_ARGS}"
+        fi
+
+        sh "${tmp_script}" -y --default-toolchain "${ELAN_DEFAULT_TOOLCHAIN}" "${extra_args[@]}"
+        echo "${HOME}/.elan/bin" >> "${GITHUB_PATH}"

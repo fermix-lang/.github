@@ -329,13 +329,46 @@ class VerifyGovernanceTests(unittest.TestCase):
         )
         self.assertTrue(any("tracking Issue" in err for err in bad_errors), bad_errors)
 
-    def test_pr_metadata_rejects_collapsed_details_zh_heading(self) -> None:
-        body = (
+    def test_pr_metadata_accepts_details_zh_block_before_summary_and_rejects_misordered(
+        self,
+    ) -> None:
+        canonical_body = (
+            "<details>\n<summary>简体中文</summary>\n\n摘要\n</details>\n\n"
+            "## Summary\n\nSummary.\n\n## Verification\n\n- [x] Tested\n"
+        )
+        self.assertEqual(
+            gov.check_pr_metadata("docs(profile): update roadmap", canonical_body, "3y3y3y-huaiji"),
+            [],
+        )
+
+        open_details_body = (
             "<details open>\n<summary>简体中文</summary>\n\n摘要\n</details>\n\n"
             "## Summary\n\nSummary.\n\n## Verification\n\n- [x] Tested\n"
         )
-        errors = gov.check_pr_metadata("docs(profile): update roadmap", body, "3y3y3y-huaiji")
-        self.assertTrue(any("<details>" in err for err in errors))
+        self.assertEqual(
+            gov.check_pr_metadata(
+                "docs(profile): update roadmap", open_details_body, "3y3y3y-huaiji"
+            ),
+            [],
+        )
+
+        after_summary_body = (
+            "## Summary\n\nSummary.\n\n"
+            "<details>\n<summary>简体中文</summary>\n\n摘要\n</details>\n\n"
+            "## Verification\n\n- [x] Tested\n"
+        )
+        after_errors = gov.check_pr_metadata(
+            "docs(profile): update roadmap", after_summary_body, "3y3y3y-huaiji"
+        )
+        self.assertTrue(any("before `## Summary`" in err for err in after_errors), after_errors)
+
+        missing_zh_body = "## Summary\n\nSummary.\n\n## Verification\n\n- [x] Tested\n"
+        missing_errors = gov.check_pr_metadata(
+            "docs(profile): update roadmap", missing_zh_body, "3y3y3y-huaiji"
+        )
+        self.assertTrue(
+            any("<details><summary>简体中文</summary>" in err for err in missing_errors)
+        )
 
     def test_pr_metadata_exempts_human_fast_track_label(self) -> None:
         labels = gov.parse_pr_labels("bug, human:fast-track")
