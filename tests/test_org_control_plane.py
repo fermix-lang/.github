@@ -332,6 +332,16 @@ class VerifyGovernanceTests(unittest.TestCase):
         errors = gov.check_pr_metadata("docs(profile): update roadmap", body, "3y3y3y-huaiji")
         self.assertTrue(any("<details>" in err for err in errors))
 
+    def test_pr_metadata_exempts_human_fast_track_label(self) -> None:
+        labels = gov.parse_pr_labels("bug, human:fast-track")
+        errors = gov.check_pr_metadata(
+            pr_title="Fix typo in readme",
+            pr_body="Just a quick hand-written fix from a human contributor.",
+            pr_author="external-contributor",
+            pr_labels=labels,
+        )
+        self.assertEqual(errors, [])
+
     def test_pr_metadata_exempts_dependabot(self) -> None:
         errors = gov.check_pr_metadata("Bump actions/checkout", "Auto bump", "dependabot[bot]")
         self.assertEqual(errors, [])
