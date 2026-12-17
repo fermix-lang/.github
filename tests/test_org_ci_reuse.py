@@ -203,7 +203,7 @@ class CiRouterTests(unittest.TestCase):
         }
 
     def test_always_full_event_forces_all_lanes_true(self) -> None:
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             self.generic_manifest,
             event="push",
             files=["docs/guide.md"],
@@ -221,7 +221,7 @@ class CiRouterTests(unittest.TestCase):
         )
 
     def test_always_full_paths_forces_all_lanes_true(self) -> None:
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             self.generic_manifest,
             event="pull_request",
             files=["docs/index.md", ".github/workflows/ci.yml"],
@@ -231,7 +231,7 @@ class CiRouterTests(unittest.TestCase):
         self.assertTrue(all(res["lanes"].values()))
 
     def test_unknown_top_level_path_fails_closed(self) -> None:
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             self.generic_manifest,
             event="pull_request",
             files=["brand_new_dir/foo.rs"],
@@ -241,7 +241,7 @@ class CiRouterTests(unittest.TestCase):
         self.assertTrue(all(res["lanes"].values()))
 
     def test_missing_shas_fails_closed(self) -> None:
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             self.generic_manifest,
             event="pull_request",
             base_sha=None,
@@ -252,7 +252,7 @@ class CiRouterTests(unittest.TestCase):
         self.assertTrue(all(res["lanes"].values()))
 
     def test_git_diff_error_fails_closed(self) -> None:
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             self.generic_manifest,
             event="pull_request",
             base_sha="0" * 40,
@@ -264,7 +264,7 @@ class CiRouterTests(unittest.TestCase):
         self.assertTrue(all(res["lanes"].values()))
 
     def test_empty_files_fails_closed(self) -> None:
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             self.generic_manifest,
             event="pull_request",
             files=[],
@@ -274,7 +274,7 @@ class CiRouterTests(unittest.TestCase):
         self.assertTrue(all(res["lanes"].values()))
 
     def test_pr_routed_selective_lanes_and_recursive_globs(self) -> None:
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             self.generic_manifest,
             event="pull_request",
             files=["pkg/a/b/mod.py", "docs/sub/page.md"],
@@ -292,7 +292,7 @@ class CiRouterTests(unittest.TestCase):
 
     def test_empty_known_top_level_paths_allows_normal_routing(self) -> None:
         manifest: dict[str, Any] = {**self.generic_manifest, "known_top_level_paths": []}
-        res = ci_router.compute_routes(
+        res = self.router.compute_routes(
             manifest,
             event="pull_request",
             files=["anything/else.txt"],
@@ -354,6 +354,51 @@ class CiRouterTests(unittest.TestCase):
             summary_md = step_summary.read_text(encoding="utf-8")
             self.assertIn("### CI Manifest Route", summary_md)
             self.assertIn("`kernel_lane`", summary_md)
+
+
+    def test_merge_group_docs_only_fast_path_and_fail_closed(self) -> None:
+        manifest: dict[str, Any] = {
+            "schema": "custom-ci-routes-v1",
+            "always_full_events": ["push", "merge_group", "workflow_dispatch"],
+            "always_full_paths": [".github/ci-routes.json"],
+            "known_top_level_paths": [".github", "docs", "src", "README.md"],
+            "docs_only_routable_events": ["merge_group"],
+            "docs_only_patterns": ["docs/**", "*.md"],
+            "lanes": {
+                "governance": {"always_run": True, "patterns": []},
+                "heavy_build": {"patterns": ["src/**"]},
+            },
+        }
+        docs_res = self.router.compute_routes(
+            manifest,
+            event="merge_group",
+            files=["README.md", "docs/guide.md"],
+        )
+        self.assertEqual(docs_res["mode"], "merge-group-docs-only")
+        self.assertEqual(docs_res["lanes"], {"governance": True, "heavy_build": False})
+
+        mixed_res = self.router.compute_routes(
+            manifest,
+            event="merge_group",
+            files=["README.md", "src/main.py"],
+        )
+        self.assertEqual(mixed_res["mode"], "full")
+        self.assertEqual(mixed_res["lanes"], {"governance": True, "heavy_build": True})
+
+        missing_sha_res = self.router.compute_routes(
+            manifest,
+            event="merge_group",
+        )
+        self.assertEqual(missing_sha_res["mode"], "full")
+        self.assertEqual(missing_sha_res["lanes"], {"governance": True, "heavy_build": True})
+
+        push_docs_res = self.router.compute_routes(
+            manifest,
+            event="push",
+            files=["README.md"],
+        )
+        self.assertEqual(push_docs_res["mode"], "full")
+        self.assertEqual(push_docs_res["lanes"], {"governance": True, "heavy_build": True})
 
 
 class WorkflowAndActionInvariantsTests(unittest.TestCase):
@@ -420,50 +465,6 @@ class WorkflowAndActionInvariantsTests(unittest.TestCase):
             "github-script body must read inputs from process.env, not ${{ ... }}",
         )
 
-
-    def test_merge_group_docs_only_fast_path_and_fail_closed(self) -> None:
-        manifest = {
-            "schema": "custom-ci-routes-v1",
-            "always_full_events": ["push", "merge_group", "workflow_dispatch"],
-            "always_full_paths": [".github/ci-routes.json"],
-            "known_top_level_paths": [".github", "docs", "src", "README.md"],
-            "docs_only_routable_events": ["merge_group"],
-            "docs_only_patterns": ["docs/**", "*.md"],
-            "lanes": {
-                "governance": {"always_run": True, "patterns": []},
-                "heavy_build": {"patterns": ["src/**"]},
-            },
-        }
-        docs_res = ci_router.compute_routes(
-            manifest,
-            event="merge_group",
-            files=["README.md", "docs/guide.md"],
-        )
-        self.assertEqual(docs_res["mode"], "merge-group-docs-only")
-        self.assertEqual(docs_res["lanes"], {"governance": True, "heavy_build": False})
-
-        mixed_res = ci_router.compute_routes(
-            manifest,
-            event="merge_group",
-            files=["README.md", "src/main.py"],
-        )
-        self.assertEqual(mixed_res["mode"], "full")
-        self.assertEqual(mixed_res["lanes"], {"governance": True, "heavy_build": True})
-
-        missing_sha_res = ci_router.compute_routes(
-            manifest,
-            event="merge_group",
-        )
-        self.assertEqual(missing_sha_res["mode"], "full")
-        self.assertEqual(missing_sha_res["lanes"], {"governance": True, "heavy_build": True})
-
-        push_docs_res = ci_router.compute_routes(
-            manifest,
-            event="push",
-            files=["README.md"],
-        )
-        self.assertEqual(push_docs_res["mode"], "full")
-        self.assertEqual(push_docs_res["lanes"], {"governance": True, "heavy_build": True})
 
 if __name__ == "__main__":
     unittest.main()
