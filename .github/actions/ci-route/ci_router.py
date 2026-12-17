@@ -70,7 +70,13 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
     if not isinstance(schema, str) or not schema.strip():
         raise ValueError("Manifest field 'schema' must be a non-empty string when provided")
 
-    for key in ("always_full_events", "always_full_paths", "known_top_level_paths"):
+    for key in (
+        "always_full_events",
+        "always_full_paths",
+        "known_top_level_paths",
+        "docs_only_routable_events",
+        "docs_only_patterns",
+    ):
         val = data.get(key, [])
         if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
             raise ValueError(f"Manifest field {key!r} must be a list of strings")
@@ -96,6 +102,8 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
         "always_full_events": list(data.get("always_full_events", [])),
         "always_full_paths": list(data.get("always_full_paths", [])),
         "known_top_level_paths": list(data.get("known_top_level_paths", [])),
+        "docs_only_routable_events": list(data.get("docs_only_routable_events", [])),
+        "docs_only_patterns": list(data.get("docs_only_patterns", [])),
         "lanes": lanes,
     }
 
@@ -147,7 +155,12 @@ def compute_routes(
     always_full_events = set(manifest.get("always_full_events", []))
     always_full_paths = list(manifest.get("always_full_paths", []))
     known_top_level = set(manifest.get("known_top_level_paths", []))
+    docs_only_routable_events = set(manifest.get("docs_only_routable_events", []))
+    docs_only_patterns = list(manifest.get("docs_only_patterns", []))
     lanes_cfg: dict[str, dict[str, Any]] = manifest["lanes"]
+    is_docs_only_candidate = bool(
+        event and event in docs_only_routable_events and docs_only_patterns
+    )
 
     def _full(reason: str, changed: list[str]) -> dict[str, Any]:
         return {
@@ -165,7 +178,7 @@ def compute_routes(
             normalize_repo_path(f) for f in files if normalize_repo_path(f)
         ]
 
-    if not event or event in always_full_events:
+    if not event or (event in always_full_events and not is_docs_only_candidate):
         return _full(
             f"event '{event or 'unknown'}' requires full CI",
             normalized_input_files or [],
@@ -201,6 +214,37 @@ def compute_routes(
                     f"unknown top-level path '{top_level}' from '{path}' (fail-closed)",
                     changed_files,
                 )
+
+    if is_docs_only_candidate:
+        non_doc = next(
+            (
+                path
+                for path in changed_files
+                if not any(match_pattern(path, pat) for pat in docs_only_patterns)
+            ),
+            None,
+        )
+        if non_doc is not None:
+            return _full(
+                f"event '{event}' touched non-docs path '{non_doc}' (fail-closed)",
+                changed_files,
+            )
+        docs_lanes = {
+            lane_name: bool(lane_cfg.get("always_run", False))
+            or bool(lane_cfg.get("always", False))
+            for lane_name, lane_cfg in lanes_cfg.items()
+        }
+        return {
+            "schema": schema,
+            "event": event,
+            "mode": "merge-group-docs-only",
+            "reason": (
+                f"all {len(changed_files)} changed file(s) matched docs_only_patterns "
+                f"on '{event}'"
+            ),
+            "changed_files": changed_files,
+            "lanes": docs_lanes,
+        }
 
     lane_decisions: dict[str, bool] = {}
     for lane_name, lane_cfg in lanes_cfg.items():

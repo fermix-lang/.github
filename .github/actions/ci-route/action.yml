@@ -13,11 +13,11 @@ inputs:
   base-sha:
     description: Base commit SHA for pull request diff
     required: false
-    default: ${{ github.event.pull_request.base.sha }}
+    default: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
   head-sha:
     description: Head commit SHA for pull request diff
     required: false
-    default: ${{ github.event.pull_request.head.sha }}
+    default: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
   write-step-summary:
     description: Whether to append a Markdown routing table to GITHUB_STEP_SUMMARY
     required: false
