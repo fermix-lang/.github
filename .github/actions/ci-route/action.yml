@@ -1,0 +1,62 @@
+name: CI Manifest Route
+description: Fail-closed CI manifest router that evaluates changed paths against a repository's ci-routes JSON manifest.
+
+inputs:
+  manifest:
+    description: Path to the CI routes JSON manifest
+    required: false
+    default: '.github/ci-routes.json'
+  event:
+    description: GitHub Actions event name
+    required: false
+    default: ${{ github.event_name }}
+  base-sha:
+    description: Base commit SHA for pull request diff
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  head-sha:
+    description: Head commit SHA for pull request diff
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  write-step-summary:
+    description: Whether to append a Markdown routing table to GITHUB_STEP_SUMMARY
+    required: false
+    default: 'true'
+
+outputs:
+  mode:
+    description: Routing mode ('full' or 'pr-routed')
+    value: ${{ steps.route.outputs.mode }}
+  reason:
+    description: Human-readable explanation of the routing decision
+    value: ${{ steps.route.outputs.reason }}
+  lanes-json:
+    description: JSON object mapping every manifest lane name to a boolean
+    value: ${{ steps.route.outputs.lanes_json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Evaluate CI routes manifest
+      id: route
+      shell: bash
+      env:
+        CI_ROUTE_ACTION_PATH: ${{ github.action_path }}
+        CI_ROUTE_MANIFEST: ${{ inputs.manifest }}
+        CI_ROUTE_EVENT: ${{ inputs.event }}
+        CI_ROUTE_BASE_SHA: ${{ inputs.base-sha }}
+        CI_ROUTE_HEAD_SHA: ${{ inputs.head-sha }}
+        CI_ROUTE_WRITE_SUMMARY: ${{ inputs.write-step-summary }}
+      run: |
+        set -euo pipefail
+        args=(
+          --manifest "${CI_ROUTE_MANIFEST}"
+          --event "${CI_ROUTE_EVENT}"
+          --base-sha "${CI_ROUTE_BASE_SHA}"
+          --head-sha "${CI_ROUTE_HEAD_SHA}"
+          --github-output "${GITHUB_OUTPUT}"
+        )
+        if [ "${CI_ROUTE_WRITE_SUMMARY}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          args+=(--step-summary "${GITHUB_STEP_SUMMARY}")
+        fi
+        python3 "${CI_ROUTE_ACTION_PATH}/ci_router.py" "${args[@]}"

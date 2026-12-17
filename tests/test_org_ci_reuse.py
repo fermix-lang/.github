@@ -1,0 +1,425 @@
+"""Unit tests for org-wide reusable CI & governance primitives (fermix-lang/.github#34)."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import re
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import sync_agent_labels as sal  # noqa: E402
+
+CI_ROUTER_PATH = ROOT / ".github" / "actions" / "ci-route" / "ci_router.py"
+CI_ROUTE_ACTION_PATH = ROOT / ".github" / "actions" / "ci-route" / "action.yml"
+REUSABLE_PR_COMMENT_PATH = ROOT / ".github" / "workflows" / "_reusable-pr-comment.yml"
+
+
+def _load_ci_router() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("ci_router_reusable", CI_ROUTER_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _assert_no_duplicate_yaml_keys(path: Path) -> None:
+    """Verify no duplicate YAML mapping keys using PyYAML if available, else stdlib checker."""
+    text = path.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ModuleNotFoundError:
+        yaml = None
+
+    if yaml is not None:
+
+        class UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
+            pass
+
+        def _construct_mapping(
+            loader: Any,
+            node: Any,
+            deep: bool = False,
+        ) -> dict[Any, Any]:
+            mapping: dict[Any, Any] = {}
+            for key_node, value_node in node.value:
+                key = loader.construct_object(key_node, deep=deep)
+                if key in mapping:
+                    raise AssertionError(f"Duplicate YAML key {key!r} in {path}")
+                mapping[key] = loader.construct_object(value_node, deep=deep)
+            return mapping
+
+        UniqueKeyLoader.add_constructor(
+            yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+            _construct_mapping,
+        )
+        yaml.load(text, Loader=UniqueKeyLoader)
+        return
+
+    # Pure-stdlib fallback: track mapping keys per indentation level, skipping block scalars.
+    key_re = re.compile(r"^([ ]*)([A-Za-z0-9_.-]+):(?:\s|$)")
+    block_scalar_re = re.compile(r":\s*[|>][+-]?\s*(?:#.*)?$")
+    list_item_re = re.compile(r"^([ ]*)-\s*(.*)$")
+
+    scopes: list[tuple[int, set[str]]] = []
+    block_indent: int | None = None
+
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if block_indent is not None:
+            if indent > block_indent:
+                continue
+            block_indent = None
+
+        list_m = list_item_re.match(line)
+        if list_m:
+            item_indent = len(list_m.group(1))
+            while scopes and scopes[-1][0] >= item_indent:
+                scopes.pop()
+            rest = list_m.group(2)
+            key_m = key_re.match(" " * (item_indent + 2) + rest)
+            if key_m:
+                k_indent = item_indent + 2
+                scopes.append((k_indent, {key_m.group(2)}))
+                if block_scalar_re.search(line):
+                    block_indent = k_indent
+            continue
+
+        key_m = key_re.match(line)
+        if not key_m:
+            continue
+        k_indent = len(key_m.group(1))
+        key_name = key_m.group(2)
+        while scopes and scopes[-1][0] > k_indent:
+            scopes.pop()
+        if not scopes or scopes[-1][0] < k_indent:
+            scopes.append((k_indent, set()))
+        if key_name in scopes[-1][1]:
+            raise AssertionError(f"Duplicate YAML key {key_name!r} at {path}:{lineno}")
+        scopes[-1][1].add(key_name)
+        if block_scalar_re.search(line):
+            block_indent = k_indent
+
+
+def _extract_block_scalars(text: str, key_name: str) -> list[str]:
+    """Extract all YAML block scalar bodies (`key: |` or `key: >`) for a given key."""
+    pattern = re.compile(rf"^([ ]*){re.escape(key_name)}:\s*[|>][+-]?\s*$")
+    lines = text.splitlines()
+    blocks: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        m = pattern.match(lines[idx])
+        if not m:
+            idx += 1
+            continue
+        base_indent = len(m.group(1))
+        idx += 1
+        buf: list[str] = []
+        while idx < len(lines):
+            ln = lines[idx]
+            if not ln.strip():
+                buf.append("")
+                idx += 1
+                continue
+            cur_indent = len(ln) - len(ln.lstrip(" "))
+            if cur_indent <= base_indent:
+                break
+            buf.append(ln)
+            idx += 1
+        blocks.append("\n".join(buf))
+    return blocks
+
+
+class ReviewImpactLabelCatalogTests(unittest.TestCase):
+    def test_six_org_review_impact_labels_defined_without_size_labels(self) -> None:
+        expected_colors = {
+            "review:fast": "0E8A16",
+            "review:standard": "1D76DB",
+            "review:deep": "D93F0B",
+            "impact:abi": "5319E7",
+            "impact:tcb": "B60205",
+            "impact:seed": "FBCA04",
+        }
+        self.assertEqual(sal.PR_REVIEW_IMPACT_LABELS, set(expected_colors))
+        self.assertEqual(set(sal.PR_REVIEW_IMPACT_LABEL_MAP), set(expected_colors))
+        self.assertEqual(len(sal.PR_REVIEW_IMPACT_LABEL_SPECS), 6)
+
+        for name, expected_color in expected_colors.items():
+            spec = sal.PR_REVIEW_IMPACT_LABEL_MAP[name]
+            self.assertEqual(spec.color, expected_color)
+            self.assertTrue(spec.description.strip())
+
+        all_known = sal.ALLOWED_LABELS | sal.PR_REVIEW_IMPACT_LABELS
+        self.assertFalse(any(lbl.startswith("size:") for lbl in all_known))
+
+    def test_sync_pr_review_impact_labels_ensures_all_six(self) -> None:
+        ensured: list[sal.LabelSpec] = []
+
+        class RecordingClient(sal.GitHubApiClient):
+            def __init__(self) -> None:
+                super().__init__(token="dummy")
+
+            def ensure_label(self, repo: str, spec: sal.LabelSpec) -> None:
+                ensured.append(spec)
+
+        synced = sal.sync_pr_review_impact_labels(RecordingClient(), "fermix-lang/fermix-os")
+        self.assertEqual(len(synced), 6)
+        self.assertEqual(
+            [s.name for s in ensured],
+            [s.name for s in sal.PR_REVIEW_IMPACT_LABEL_SPECS],
+        )
+
+
+class CiRouterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.router = _load_ci_router()
+        self.generic_manifest: dict[str, Any] = {
+            "schema": "custom-repo-ci-v1",
+            "always_full_events": ["push", "merge_group", "schedule"],
+            "always_full_paths": [
+                ".github/workflows/**",
+                ".github/ci-routes.json",
+                "Makefile",
+            ],
+            "known_top_level_paths": ["docs", "kernel", "pkg", "tests", ".github"],
+            "lanes": {
+                "lint_gate": {"always_run": True, "patterns": []},
+                "kernel_lane": {"patterns": ["kernel/**", "tests/kernel/**"]},
+                "pkg_lane": {"patterns": ["pkg/**/*.py", "tests/pkg/**"]},
+                "docs_lane": {"patterns": ["docs/**/*.md"]},
+            },
+        }
+
+    def test_always_full_event_forces_all_lanes_true(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="push",
+            files=["docs/guide.md"],
+        )
+        self.assertEqual(res["mode"], "full")
+        self.assertIn("push", res["reason"])
+        self.assertEqual(
+            res["lanes"],
+            {
+                "lint_gate": True,
+                "kernel_lane": True,
+                "pkg_lane": True,
+                "docs_lane": True,
+            },
+        )
+
+    def test_always_full_paths_forces_all_lanes_true(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="pull_request",
+            files=["docs/index.md", ".github/workflows/ci.yml"],
+        )
+        self.assertEqual(res["mode"], "full")
+        self.assertIn("always_full_paths", res["reason"])
+        self.assertTrue(all(res["lanes"].values()))
+
+    def test_unknown_top_level_path_fails_closed(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="pull_request",
+            files=["brand_new_dir/foo.rs"],
+        )
+        self.assertEqual(res["mode"], "full")
+        self.assertIn("unknown top-level path", res["reason"])
+        self.assertTrue(all(res["lanes"].values()))
+
+    def test_missing_shas_fails_closed(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="pull_request",
+            base_sha=None,
+            head_sha=None,
+        )
+        self.assertEqual(res["mode"], "full")
+        self.assertIn("missing base_sha or head_sha", res["reason"])
+        self.assertTrue(all(res["lanes"].values()))
+
+    def test_git_diff_error_fails_closed(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="pull_request",
+            base_sha="0" * 40,
+            head_sha="1" * 40,
+            repo_root=ROOT,
+        )
+        self.assertEqual(res["mode"], "full")
+        self.assertIn("fail-closed", res["reason"])
+        self.assertTrue(all(res["lanes"].values()))
+
+    def test_empty_files_fails_closed(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="pull_request",
+            files=[],
+        )
+        self.assertEqual(res["mode"], "full")
+        self.assertIn("empty", res["reason"])
+        self.assertTrue(all(res["lanes"].values()))
+
+    def test_pr_routed_selective_lanes_and_recursive_globs(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="pull_request",
+            files=["pkg/a/b/mod.py", "docs/sub/page.md"],
+        )
+        self.assertEqual(res["mode"], "pr-routed")
+        self.assertEqual(
+            res["lanes"],
+            {
+                "lint_gate": True,
+                "kernel_lane": False,
+                "pkg_lane": True,
+                "docs_lane": True,
+            },
+        )
+
+    def test_empty_known_top_level_paths_allows_normal_routing(self) -> None:
+        manifest: dict[str, Any] = {**self.generic_manifest, "known_top_level_paths": []}
+        res = self.router.compute_routes(
+            manifest,
+            event="pull_request",
+            files=["anything/else.txt"],
+        )
+        self.assertEqual(res["mode"], "pr-routed")
+        self.assertEqual(
+            res["lanes"],
+            {
+                "lint_gate": True,
+                "kernel_lane": False,
+                "pkg_lane": False,
+                "docs_lane": False,
+            },
+        )
+
+    def test_cli_writes_github_output_lanes_json_summary_and_stdout_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            manifest_file = tmp_dir / "ci-routes.json"
+            gh_output = tmp_dir / "github_output.txt"
+            step_summary = tmp_dir / "step_summary.md"
+            manifest_file.write_text(json.dumps(self.generic_manifest), encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = self.router.main(
+                    [
+                        "--manifest",
+                        str(manifest_file),
+                        "--event",
+                        "pull_request",
+                        "--files",
+                        "kernel/arch/x86/boot.S",
+                        "--github-output",
+                        str(gh_output),
+                        "--step-summary",
+                        str(step_summary),
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["mode"], "pr-routed")
+            self.assertTrue(payload["lanes"]["kernel_lane"])
+            self.assertFalse(payload["lanes"]["pkg_lane"])
+
+            out_map: dict[str, str] = {}
+            for line in gh_output.read_text(encoding="utf-8").splitlines():
+                k, v = line.split("=", 1)
+                out_map[k] = v
+            self.assertEqual(out_map["mode"], "pr-routed")
+            self.assertEqual(out_map["lint_gate"], "true")
+            self.assertEqual(out_map["kernel_lane"], "true")
+            self.assertEqual(out_map["pkg_lane"], "false")
+            self.assertEqual(out_map["docs_lane"], "false")
+            self.assertEqual(json.loads(out_map["lanes_json"]), payload["lanes"])
+
+            summary_md = step_summary.read_text(encoding="utf-8")
+            self.assertIn("### CI Manifest Route", summary_md)
+            self.assertIn("`kernel_lane`", summary_md)
+
+
+class WorkflowAndActionInvariantsTests(unittest.TestCase):
+    def test_ci_route_action_structure_and_no_shell_interpolation(self) -> None:
+        _assert_no_duplicate_yaml_keys(CI_ROUTE_ACTION_PATH)
+        text = CI_ROUTE_ACTION_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("using: composite", text)
+        for inp in ("manifest:", "event:", "base-sha:", "head-sha:", "write-step-summary:"):
+            self.assertIn(inp, text)
+        for out in ("mode:", "reason:", "lanes-json:"):
+            self.assertIn(out, text)
+        self.assertIn("value: ${{ steps.route.outputs.lanes_json }}", text)
+
+        run_blocks = _extract_block_scalars(text, "run")
+        self.assertEqual(len(run_blocks), 1)
+        self.assertNotIn(
+            "${{",
+            run_blocks[0],
+            "Composite action run block must pass inputs via env, not ${{ ... }} interpolation",
+        )
+
+    def test_reusable_pr_comment_zero_checkout_sha_pins_and_no_unsafe_interpolation(self) -> None:
+        _assert_no_duplicate_yaml_keys(REUSABLE_PR_COMMENT_PATH)
+        text = REUSABLE_PR_COMMENT_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("workflow_call:", text)
+        for inp in (
+            "run-id:",
+            "artifact-name:",
+            "summary-file:",
+            "metadata-file:",
+            "marker:",
+            "allowed-labels:",
+            "exclusive-prefix:",
+            "apply-labels:",
+        ):
+            self.assertIn(inp, text)
+
+        for perm in (
+            "contents: read",
+            "pull-requests: write",
+            "issues: write",
+            "actions: read",
+        ):
+            self.assertIn(perm, text)
+
+        # Strict Minimal-TCB: zero checkout steps
+        self.assertNotIn("actions/checkout", text)
+        self.assertNotIn("size:", text)
+        self.assertIn("timeout-minutes:", text)
+
+        uses_matches = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", text, flags=re.MULTILINE)
+        self.assertGreaterEqual(len(uses_matches), 2)
+        sha_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+        for target in uses_matches:
+            self.assertRegex(target, sha_re)
+
+        script_blocks = _extract_block_scalars(text, "script")
+        self.assertEqual(len(script_blocks), 1)
+        self.assertNotIn(
+            "${{",
+            script_blocks[0],
+            "github-script body must read inputs from process.env, not ${{ ... }}",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

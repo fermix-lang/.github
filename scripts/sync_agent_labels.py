@@ -6,14 +6,17 @@ short-lived `GITHUB_TOKEN` (no static PATs in agent sandboxes).
 
 Hard invariants:
 1. Strict label allowlist: ONLY `status:in-progress`, `status:blocked`, and
-   `lane:agent-1`..`lane:agent-4` may ever be added or removed. Protected
-   labels (`human:architecture`, `agent:ready`, `stage0-break-glass`, etc.)
-   are never mutated.
+   `lane:agent-1`..`lane:agent-4` may ever be added or removed by the claim
+   controller. Protected labels (`human:architecture`, `agent:ready`,
+   `stage0-break-glass`, etc.) are never mutated.
 2. Mutual exclusion: If a target issue is already claimed (`status:in-progress`
    with a different `lane:agent-M`), a conflicting claim is rejected without
    overwriting the existing lock, and a diagnostic comment is posted.
 3. Architecture guard: Issues carrying `human:architecture` without
    `agent:ready` cannot be claimed by automated lanes.
+4. Org-wide PR review/impact label catalog: Defines and provisions the 6
+   canonical `review:*` and `impact:*` labels (intentionally excluding
+   `size:*` labels) for reusable PR triage workflows.
 
 Zero external runtime dependencies (Python 3.11+ standard library only).
 """
@@ -31,6 +34,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+
+@dataclass(frozen=True)
+class LabelSpec:
+    name: str
+    color: str
+    description: str
+
+
 LANE_LABELS: frozenset[str] = frozenset(
     {
         "lane:agent-1",
@@ -46,6 +57,58 @@ STATUS_LABELS: frozenset[str] = frozenset(
     }
 )
 ALLOWED_LABELS: frozenset[str] = LANE_LABELS | STATUS_LABELS
+
+REVIEW_LABELS: frozenset[str] = frozenset(
+    {
+        "review:fast",
+        "review:standard",
+        "review:deep",
+    }
+)
+IMPACT_LABELS: frozenset[str] = frozenset(
+    {
+        "impact:abi",
+        "impact:tcb",
+        "impact:seed",
+    }
+)
+PR_REVIEW_IMPACT_LABELS: frozenset[str] = REVIEW_LABELS | IMPACT_LABELS
+
+PR_REVIEW_IMPACT_LABEL_SPECS: tuple[LabelSpec, ...] = (
+    LabelSpec(
+        name="review:fast",
+        color="0E8A16",
+        description="Low-risk docs/tests/config PR suitable for fast review",
+    ),
+    LabelSpec(
+        name="review:standard",
+        color="1D76DB",
+        description="Standard code/tooling change requiring normal review",
+    ),
+    LabelSpec(
+        name="review:deep",
+        color="D93F0B",
+        description="High-risk compiler, ABI, TCB, or seed change requiring deep review",
+    ),
+    LabelSpec(
+        name="impact:abi",
+        color="5319E7",
+        description="Touches public ABI, FFI headers, layout contracts, or golden snapshots",
+    ),
+    LabelSpec(
+        name="impact:tcb",
+        color="B60205",
+        description="Touches TCB, formal verification, capability/crypto security, or CI workflows",
+    ),
+    LabelSpec(
+        name="impact:seed",
+        color="FBCA04",
+        description="Touches bootstrap compiler seed or self-hosting toolchain",
+    ),
+)
+PR_REVIEW_IMPACT_LABEL_MAP: dict[str, LabelSpec] = {
+    spec.name: spec for spec in PR_REVIEW_IMPACT_LABEL_SPECS
+}
 
 PROTECTED_HUMAN_LABEL = "human:architecture"
 READY_LABEL = "agent:ready"
@@ -139,6 +202,28 @@ class GitHubApiClient:
         encoded = urllib.parse.quote(label, safe="")
         self.request("DELETE", f"/repos/{repo}/issues/{issue_number}/labels/{encoded}")
 
+    def ensure_label(self, repo: str, spec: LabelSpec) -> None:
+        payload = {
+            "name": spec.name,
+            "color": spec.color,
+            "description": spec.description,
+        }
+        try:
+            self.request("POST", f"/repos/{repo}/labels", payload)
+        except RuntimeError as exc:
+            if "(422)" not in str(exc):
+                raise
+            encoded = urllib.parse.quote(spec.name, safe="")
+            self.request(
+                "PATCH",
+                f"/repos/{repo}/labels/{encoded}",
+                {
+                    "new_name": spec.name,
+                    "color": spec.color,
+                    "description": spec.description,
+                },
+            )
+
     def list_recent_comments(self, repo: str, issue_number: int) -> list[str]:
         data = self.request("GET", f"/repos/{repo}/issues/{issue_number}/comments?per_page=30")
         if not isinstance(data, list):
@@ -154,6 +239,15 @@ class GitHubApiClient:
         if any(body.strip() == existing.strip() for existing in recent):
             return
         self.request("POST", f"/repos/{repo}/issues/{issue_number}/comments", {"body": body})
+
+
+def sync_pr_review_impact_labels(client: GitHubApiClient, repo: str) -> list[LabelSpec]:
+    """Ensure the 6 org-wide PR review/impact labels exist with canonical colors/descriptions."""
+    synced: list[LabelSpec] = []
+    for spec in PR_REVIEW_IMPACT_LABEL_SPECS:
+        client.ensure_label(repo, spec)
+        synced.append(spec)
+    return synced
 
 
 def extract_same_repo_issues(text: str, current_repo: str) -> list[int]:
@@ -213,33 +307,33 @@ def compute_claim_transition(
         and not blocked
         and (not existing_lanes or requested_lane is None or requested_lane not in existing_lanes)
     ):
-            return LabelAction(
-                issue_number=issue_number,
-                add=(),
-                remove=(),
-                comment_target=comment_target,
-                comment_body=(
-                    f"Cannot claim `#{issue_number}`: issue is currently marked `{BLOCKED_LABEL}`."
-                ),
-            )
+        return LabelAction(
+            issue_number=issue_number,
+            add=(),
+            remove=(),
+            comment_target=comment_target,
+            comment_body=(
+                f"Cannot claim `#{issue_number}`: issue is currently marked `{BLOCKED_LABEL}`."
+            ),
+        )
 
     if (
         IN_PROGRESS_LABEL in current_labels
         and existing_lanes
         and (requested_lane is None or any(lbl != requested_lane for lbl in existing_lanes))
     ):
-            holders = ", ".join(f"`{lbl}`" for lbl in existing_lanes)
-            req_desc = f"`{requested_lane}`" if requested_lane else "an unspecified lane"
-            return LabelAction(
-                issue_number=issue_number,
-                add=(),
-                remove=(),
-                comment_target=comment_target,
-                comment_body=(
-                    f"Mutual-exclusion claim conflict on `#{issue_number}`: already locked by "
-                    f"{holders} (`{IN_PROGRESS_LABEL}`); refusing overwrite for {req_desc}."
-                ),
-            )
+        holders = ", ".join(f"`{lbl}`" for lbl in existing_lanes)
+        req_desc = f"`{requested_lane}`" if requested_lane else "an unspecified lane"
+        return LabelAction(
+            issue_number=issue_number,
+            add=(),
+            remove=(),
+            comment_target=comment_target,
+            comment_body=(
+                f"Mutual-exclusion claim conflict on `#{issue_number}`: already locked by "
+                f"{holders} (`{IN_PROGRESS_LABEL}`); refusing overwrite for {req_desc}."
+            ),
+        )
 
     to_add: list[str] = []
     to_remove: list[str] = []
@@ -427,9 +521,23 @@ def handle_issue_comment_event(
     return []
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+
+    if "--sync-review-impact-labels" in args:
+        if not token or not repo:
+            print(
+                "[sync-agent-labels] Missing GITHUB_TOKEN or GITHUB_REPOSITORY",
+                file=sys.stderr,
+            )
+            return 1
+        client = GitHubApiClient(token=token)
+        synced = sync_pr_review_impact_labels(client, repo)
+        print(f"[sync-agent-labels] Synced {len(synced)} PR review/impact label(s) in {repo}.")
+        return 0
+
     event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
     event_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
 
