@@ -1,33 +1,33 @@
-# Doc Tavern Scoring Rubric & Release Gate (v2)
+# Doc Tavern Release Gate & Review Lenses (v2)
 
 ## 简体中文
 
-每次经过酒馆评审的改动在落地后，必须按本次激活维度通过量化复审（每项 0–5 分）：
+文档酒馆取消主观的「0–5 分自我打分」形式主义，统一采用**二元放行门禁（Pass / Fail）**。改动只有在同时满足以下三项硬门槛时才允许放行：
 
-### 核心 5 维（文档类评审必选）
+### 放行门槛（Binary Release Gate · Pass / Fail）
 
-1. **30 秒看懂度（Clarity）**：首次访问者能否在 30 秒内回答「这是什么、解决什么问题、怎么跑起来」？
-2. **术语去黑话度（Jargon Hygiene）**：是否彻底清除了内部波次代号（`Wave XX`、`Track A`）与未解释的缩写墙？
-3. **老炮信服度（Technical Credibility）**：是否给出了清晰的内存/ABI 边界、逃生舱代价与坦诚的竞品对比，而非空喊口号？
-4. **Diátaxis 象限纯净度（Structural Purity）**：是否严格遵守自身文档象限（Landing / Tutorial / How-to / Reference / ADR），不把内部治理堆进入口页？
-5. **实证诚实度（Empirical Honesty）**：所有数据是否附带测试前提，是否明确区分了「当前已验证能力」与「未来规划承诺」？
+1. **事实核查官零红牌（`07_fact_checker` 一票否决）**：不存在虚构命令、错误符号名、将未合并特性写成已支持、数据缺少实测依据，或误删真实安全不变量。
+2. **实证阻塞项清零或建单追踪**：盲审与核查阶段确认的每一项阻塞缺陷均已在当前 PR 中修复，或显式转为公开追踪 Issue（标注 `human:architecture` / `agent:ready`），且仓库确定性 CI / 本地校验全部通过。
+3. **双语事实同步（文档类）**：中英文文档保持事实、命令与边界 100% 同步，各自按母语技术写作习惯自然表达，拒绝生硬机翻。
 
-### 附加第 6 维（当 `08_cicd_test_entropy_critic` 激活时必选）
+### 评审观察维度（参考镜头，不打分）
 
-6. **CI/CD 与测试熵减度（CI & Test Entropy Hygiene）**：是否消除或收口了重复 workflow、低价值慢步骤、按 PR/Issue 编号堆砌的碎片测试文件与重复断言，而非只做「只加不减」的加法？
+以下维度用于提示评审关注点，不要求逐项打分：
 
-### 附加第 7 维（治理与控制面文档评审必选）
-
-7. **元治理一致性（Meta-Governance Consistency）**：跨文件规则是否保持单一真源与一致措辞（如 4 泳道规则、动态路由声部上限、分支前缀、双语锚点），是否存在互相矛盾的复制段落或已过期例外条款？
-
-### 放行门槛（Hard Gate）
-
-- 本次激活的所有适用维度均须达到 **>= 4 分**。
-- **事实核查官零红牌**：任何不存在的命令、错误符号名、将未合并特性写成已支持，或误删真实安全不变量，直接一票否决。
-- **双语地道一致（文档类）**：中英文文档保持事实与命令 100% 同步，各自按母语技术写作习惯润色，拒绝生硬机翻。
+- **可读性与去黑话**：入口页能否让新访客快速理解定位与上手路径，避免首屏堆砌内部代号与未解释缩写。
+- **硬核公信力与实证诚实**：边界、代价、前提与「已验证能力 vs 未来规划」是否坦诚清晰。
+- **Diátaxis 象限纯净度**：文档是否符合自身象限职责（Landing / Tutorial / How-to / Reference / ADR）。
+- **CI/CD 与测试熵减**（当 `08` 激活时）：是否避免「只加不减」的重复步骤与碎片化测试。
+- **元治理一致性**（治理/控制面文档）：跨文件规则是否保持单一真源，避免矛盾副本或过期例外。
 
 ---
 
-## English Gate Criteria (v2)
+## English Release Gate (v2)
 
-An audited change passes only when every activated rubric dimension scores **>= 4/5** (Core 5 for documentation audits: Clarity, Jargon Hygiene, Technical Credibility, Diátaxis Structural Purity, Empirical Honesty; plus Dimension 6 — **CI & Test Entropy Hygiene** — whenever Persona `08` is activated; plus Dimension 7 — **Meta-Governance Consistency** — for governance/control-plane documentation reviews), the Fact-Checker issues **zero vetoes**, and bilingual documentation stays 100% factually aligned while reading naturally in each language.
+Doc Tavern uses a **binary Pass / Fail release gate** rather than subjective 0–5 self-scoring. An audited change passes only when all three hard conditions hold:
+
+1. **Zero Fact-Checker Vetoes (`07_fact_checker`)**: No invented commands, wrong symbol names, unshipped features presented as shipped, ungrounded metrics, or dropped safety invariants.
+2. **Verified Blockers Resolved or Tracked**: Every verified blocking defect is either fixed in the diff or explicitly tracked in a follow-up GitHub Issue (`human:architecture` / `agent:ready`), with deterministic repository checks passing.
+3. **Bilingual Factual Parity (Docs)**: Chinese and English documentation stays 100% factually aligned on commands, symbols, and boundaries while reading naturally in each language.
+
+Reviewers use Clarity & Jargon Hygiene, Technical Credibility & Empirical Honesty, Diátaxis Structural Purity, CI/Test Entropy Hygiene, and Meta-Governance Consistency as qualitative lenses—without numeric scoring theater.

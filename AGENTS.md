@@ -25,9 +25,9 @@ Documentation, governance, and CI/test entropy reviews across all 5 `fermix-lang
 - Overview & Personas: [`governance/doc-tavern/README.md`](governance/doc-tavern/README.md)
 - Review & Collaboration SOP: [`governance/doc-tavern/SOP.md`](governance/doc-tavern/SOP.md)
 - Domain Plugins & Two-Layer Roundtable: [`governance/doc-tavern/DOMAIN_PLUGINS.md`](governance/doc-tavern/DOMAIN_PLUGINS.md)
-- Scoring Rubric & Veto Rules: [`governance/doc-tavern/RUBRIC.md`](governance/doc-tavern/RUBRIC.md)
+- Release Gate & Veto Rules: [`governance/doc-tavern/RUBRIC.md`](governance/doc-tavern/RUBRIC.md)
 
-Default review mode is **Dynamic Routing Mode** (`00_dispatch_router` activates 2–4 relevant critics + mandatory `07_fact_checker` and `01_tavern_keeper`). **Full-House Mode** is triggered only by explicit owner command.
+Default review mode is **Dynamic Routing Mode** (`00_dispatch_router` activates however many relevant critics concrete risk warrants + mandatory `07_fact_checker` and `01_tavern_keeper`). **Full-House Mode** is triggered only by explicit owner command.
 
 ## 3. Dual-Layer Split & 4-Lane Trae Cloud Claiming Protocol
 
