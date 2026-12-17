@@ -1,0 +1,86 @@
+name: Reusable · Auto-Merge Gate
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: Pull request number to evaluate for auto-merge
+        required: true
+        type: number
+      control_plane_ref:
+        description: Git ref or 40-char SHA of fermix-lang/.github to load policy scripts from
+        required: false
+        type: string
+        default: main
+    secrets:
+      ci_bot_token:
+        description: Optional fine-grained token to enable auto-merge on eligible PRs
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  auto-merge:
+    name: Evaluate & Enable Auto-Merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout auto-merge policy scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: fermix-lang/.github
+          ref: ${{ inputs.control_plane_ref }}
+          path: .fermix-control-plane
+          sparse-checkout: |
+            scripts/auto_merge_policy.py
+            scripts/pr_refresh_policy.py
+          persist-credentials: false
+
+      - name: Evaluate eligibility and enable auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number: $PR_NUMBER"
+            exit 1
+          fi
+
+          pr_json=$(gh pr view "$PR_NUMBER" \
+            --repo "$REPO" \
+            --json number,body,isDraft,isCrossRepository,autoMergeRequest,labels,mergeable)
+
+          blocker_refs=$(python3 .fermix-control-plane/scripts/auto_merge_policy.py \
+            --pr-json "$pr_json" \
+            --print-blockers-only)
+
+          open_blockers=""
+          for ref in $blocker_refs; do
+            state=$(gh api "repos/${REPO}/issues/${ref}" --jq '.state' 2>/dev/null || echo "error")
+            if [ "$state" != "closed" ]; then
+              if [ -z "$open_blockers" ]; then
+                open_blockers="$ref"
+              else
+                open_blockers="${open_blockers},${ref}"
+              fi
+            fi
+          done
+
+          decision_json=$(python3 .fermix-control-plane/scripts/auto_merge_policy.py \
+            --pr-json "$pr_json" \
+            --open-blockers "$open_blockers")
+          echo "Auto-merge decision for PR #${PR_NUMBER}: ${decision_json}"
+
+          eligible=$(printf '%s' "$decision_json" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["eligible"] else "false")')
+          if [ "$eligible" = "true" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash
+            echo "Enabled auto-merge (--auto --squash) on PR #${PR_NUMBER}."
+          else
+            echo "Skipping auto-merge on PR #${PR_NUMBER}."
+          fi
