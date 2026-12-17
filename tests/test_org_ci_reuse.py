@@ -164,22 +164,64 @@ class ReviewImpactLabelCatalogTests(unittest.TestCase):
         all_known = sal.ALLOWED_LABELS | sal.PR_REVIEW_IMPACT_LABELS
         self.assertFalse(any(lbl.startswith("size:") for lbl in all_known))
 
-    def test_sync_pr_review_impact_labels_ensures_all_six(self) -> None:
-        ensured: list[sal.LabelSpec] = []
+    def test_sync_pr_review_impact_labels_respects_repo_scope(self) -> None:
+        expected_by_repo = {
+            "fermix-lang/fermix": [
+                "review:fast",
+                "review:standard",
+                "review:deep",
+                "impact:abi",
+                "impact:tcb",
+                "impact:seed",
+            ],
+            "fermix-lang/fermix-formal": [
+                "review:fast",
+                "review:standard",
+                "review:deep",
+                "impact:tcb",
+            ],
+            "fermix-lang/fermix-os": [
+                "review:fast",
+                "review:standard",
+                "review:deep",
+                "impact:tcb",
+            ],
+            "fermix-lang/fermix-wheels": [
+                "review:fast",
+                "review:standard",
+                "review:deep",
+            ],
+            "fermix-lang/.github": [
+                "review:fast",
+                "review:standard",
+                "review:deep",
+            ],
+            "fermix-lang/future-repo": [
+                "review:fast",
+                "review:standard",
+                "review:deep",
+            ],
+        }
 
-        class RecordingClient(sal.GitHubApiClient):
-            def __init__(self) -> None:
-                super().__init__(token="dummy")
+        for repo, expected_names in expected_by_repo.items():
+            ensured: list[sal.LabelSpec] = []
 
-            def ensure_label(self, repo: str, spec: sal.LabelSpec) -> None:
-                ensured.append(spec)
+            class RecordingClient(sal.GitHubApiClient):
+                def __init__(self) -> None:
+                    super().__init__(token="dummy")
 
-        synced = sal.sync_pr_review_impact_labels(RecordingClient(), "fermix-lang/fermix-os")
-        self.assertEqual(len(synced), 6)
-        self.assertEqual(
-            [s.name for s in ensured],
-            [s.name for s in sal.PR_REVIEW_IMPACT_LABEL_SPECS],
-        )
+                def ensure_label(self, target_repo: str, spec: sal.LabelSpec) -> None:
+                    self.assert_repo = target_repo
+                    ensured.append(spec)
+
+            synced = sal.sync_pr_review_impact_labels(RecordingClient(), repo)
+            self.assertEqual([s.name for s in synced], expected_names, msg=repo)
+            self.assertEqual([s.name for s in ensured], expected_names, msg=repo)
+
+        self.assertIn("track:no-seed", sal.REPO_SCOPED_COMPILER_ONLY_LABELS["fermix"])
+        self.assertIn("good first issue", sal.HUMAN_PRESERVED_LABELS)
+        self.assertIn("question", sal.HUMAN_PRESERVED_LABELS)
+        self.assertTrue(sal.HUMAN_PRESERVED_LABELS.isdisjoint(sal.RETIRED_NOISE_LABELS))
 
 
 class CiRouterTests(unittest.TestCase):
