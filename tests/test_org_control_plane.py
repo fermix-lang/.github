@@ -536,3 +536,47 @@ class OrgWorkflowSupplyChainGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DominoRefreshContractTests(unittest.TestCase):
+    def test_domino_contract_accepts_clean_caller(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / ".github" / "workflows" / "ci-refresh-open-prs.yml"
+            wf.parent.mkdir(parents=True)
+            wf.write_text(
+                """on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  refresh:
+    uses: fermix-lang/.github/.github/workflows/ci-refresh-open-prs.yml@main
+    secrets:
+      ci_bot_token: ${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN }}
+""",
+                encoding="utf-8",
+            )
+            self.assertEqual(gov.check_domino_refresh_contract(Path(tmp)), [])
+
+    def test_domino_contract_rejects_push_paths_and_missing_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / ".github" / "workflows" / "ci-refresh-open-prs.yml"
+            wf.parent.mkdir(parents=True)
+            wf.write_text(
+                """on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ci.yml'
+jobs:
+  refresh:
+    uses: fermix-lang/.github/.github/workflows/ci-refresh-open-prs.yml@main
+    secrets:
+      ci_bot_token: ${{ secrets.CI_BOT_TOKEN }}
+""",
+                encoding="utf-8",
+            )
+            errors = gov.check_domino_refresh_contract(Path(tmp))
+            self.assertEqual(len(errors), 2)
+            self.assertTrue(any("paths:" in e for e in errors))
+            self.assertTrue(any("FERMIX_ORG_SYNC_TOKEN" in e for e in errors))

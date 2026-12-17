@@ -480,6 +480,39 @@ def check_pr_metadata(
     return errors
 
 
+DOMINO_PUSH_PATHS_RE = re.compile(
+    r"(?ms)^on:\s*\n(?:.*?\n)*?\s{2}push:\s*\n(?:\s{4}.*\n)*?\s{4}(?:paths|paths-ignore):"
+)
+
+
+def check_domino_refresh_contract(repo_root: Path | None = None) -> list[str]:
+    """Ensure caller ci-refresh-open-prs.yml does not block Domino refresh."""
+    root = ROOT if repo_root is None else repo_root
+    wf_path = root / ".github" / "workflows" / "ci-refresh-open-prs.yml"
+    if not wf_path.is_file():
+        return []
+    text = wf_path.read_text(encoding="utf-8")
+    if "fermix-lang/.github/.github/workflows/ci-refresh-open-prs.yml@" not in text:
+        return []
+    errors: list[str] = []
+    if DOMINO_PUSH_PATHS_RE.search(text):
+        errors.append(
+            ".github/workflows/ci-refresh-open-prs.yml must not declare `paths:` or "
+            "`paths-ignore:` under `on.push:` because ordinary merges must trigger "
+            "Domino single-head PR refresh."
+        )
+    if (
+        "ci_bot_token: ${{ secrets.CI_BOT_TOKEN }}" in text
+        and "FERMIX_ORG_SYNC_TOKEN" not in text
+    ):
+        errors.append(
+            ".github/workflows/ci-refresh-open-prs.yml must include "
+            "`FERMIX_ORG_SYNC_TOKEN` fallback for `ci_bot_token` "
+            "(`${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN }}`)."
+        )
+    return errors
+
+
 def main() -> int:
     args = sys.argv[1:]
     pr_only = "--pr-only" in args
@@ -496,6 +529,7 @@ def main() -> int:
         )
         if (target_root / ".github" / "workflows").is_dir():
             all_errors.extend(check_actions_sha_pinning(target_root))
+            all_errors.extend(check_domino_refresh_contract(target_root))
         all_errors.extend(validate_trae_hooks(target_root))
     elif not pr_only:
         all_errors.extend(check_required_and_forbidden_files())
