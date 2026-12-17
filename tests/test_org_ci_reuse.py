@@ -203,20 +203,20 @@ class ReviewImpactLabelCatalogTests(unittest.TestCase):
             ],
         }
 
+        class RecordingClient(sal.GitHubApiClient):
+            def __init__(self) -> None:
+                super().__init__(token="dummy")
+                self.ensured: list[sal.LabelSpec] = []
+
+            def ensure_label(self, target_repo: str, spec: sal.LabelSpec) -> None:
+                self.assert_repo = target_repo
+                self.ensured.append(spec)
+
         for repo, expected_names in expected_by_repo.items():
-            ensured: list[sal.LabelSpec] = []
-
-            class RecordingClient(sal.GitHubApiClient):
-                def __init__(self) -> None:
-                    super().__init__(token="dummy")
-
-                def ensure_label(self, target_repo: str, spec: sal.LabelSpec) -> None:
-                    self.assert_repo = target_repo
-                    ensured.append(spec)
-
-            synced = sal.sync_pr_review_impact_labels(RecordingClient(), repo)
+            client = RecordingClient()
+            synced = sal.sync_pr_review_impact_labels(client, repo)
             self.assertEqual([s.name for s in synced], expected_names, msg=repo)
-            self.assertEqual([s.name for s in ensured], expected_names, msg=repo)
+            self.assertEqual([s.name for s in client.ensured], expected_names, msg=repo)
 
         self.assertIn("track:no-seed", sal.REPO_SCOPED_COMPILER_ONLY_LABELS["fermix"])
         self.assertIn("good first issue", sal.HUMAN_PRESERVED_LABELS)
