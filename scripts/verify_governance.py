@@ -415,8 +415,22 @@ def check_brand_hygiene(root: Path = ROOT) -> list[str]:
     return errors
 
 
-def check_pr_metadata(pr_title: str, pr_body: str, pr_author: str = "") -> list[str]:
+HUMAN_FAST_TRACK_LABEL = "human:fast-track"
+
+
+def parse_pr_labels(raw_labels: str) -> set[str]:
+    return {lbl.strip() for lbl in raw_labels.split(",") if lbl.strip()}
+
+
+def check_pr_metadata(
+    pr_title: str,
+    pr_body: str,
+    pr_author: str = "",
+    pr_labels: set[str] | None = None,
+) -> list[str]:
     if pr_author.strip() == "dependabot[bot]":
+        return []
+    if pr_labels and HUMAN_FAST_TRACK_LABEL in pr_labels:
         return []
     errors: list[str] = []
     title = pr_title.strip()
@@ -489,6 +503,7 @@ def main() -> int:
                 pr_title=os.environ.get("PR_TITLE", ""),
                 pr_body=os.environ.get("PR_BODY", ""),
                 pr_author=os.environ.get("PR_AUTHOR", ""),
+                pr_labels=parse_pr_labels(os.environ.get("PR_LABELS", "")),
             )
         )
 
