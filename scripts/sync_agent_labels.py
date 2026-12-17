@@ -209,6 +209,21 @@ def compute_claim_transition(
 
     existing_lanes = sorted(lbl for lbl in current_labels if lbl in LANE_LABELS)
     if (
+        BLOCKED_LABEL in current_labels
+        and not blocked
+        and (not existing_lanes or requested_lane is None or requested_lane not in existing_lanes)
+    ):
+            return LabelAction(
+                issue_number=issue_number,
+                add=(),
+                remove=(),
+                comment_target=comment_target,
+                comment_body=(
+                    f"Cannot claim `#{issue_number}`: issue is currently marked `{BLOCKED_LABEL}`."
+                ),
+            )
+
+    if (
         IN_PROGRESS_LABEL in current_labels
         and existing_lanes
         and (requested_lane is None or any(lbl != requested_lane for lbl in existing_lanes))
@@ -306,6 +321,7 @@ def handle_pull_request_event(
     is_blocked = bool(BLOCKED_DIRECTIVE_RE.search(f"{title}\n{body}"))
     actions: list[LabelAction] = []
 
+    planned: list[LabelAction] = []
     for issue_num in issues:
         if issue_num == pr_number:
             continue
@@ -328,6 +344,20 @@ def handle_pull_request_event(
             )
         else:
             continue
+        planned.append(act)
+
+    has_valid_claim = any(act.comment_body is None for act in planned)
+    for act in planned:
+        if (
+            has_valid_claim
+            and act.comment_body is not None
+            and PROTECTED_HUMAN_LABEL in act.comment_body
+        ):
+            act = LabelAction(
+                issue_number=act.issue_number,
+                add=act.add,
+                remove=act.remove,
+            )
         apply_action(client, repo, act)
         actions.append(act)
     return actions

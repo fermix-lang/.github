@@ -10,7 +10,7 @@
 module hello;
 
 fn main() -> i32 {
-    @print("hello_fermix", 42);
+    @print_kv("hello_fermix", 42);
     return 0;
 }
 ```

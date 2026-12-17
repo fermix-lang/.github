@@ -159,6 +159,44 @@ class SyncAgentLabelsTests(unittest.TestCase):
         )
 
 
+    def test_blocked_issue_cannot_be_claimed_by_unowned_or_other_lane(self) -> None:
+        client = FakeClient({84: {"agent:ready", "status:blocked"}})
+        payload = {
+            "action": "opened",
+            "pull_request": {
+                "number": 210,
+                "title": "feat(pkg): try blocked #84",
+                "body": "Closes #84\nLane: agent-2",
+                "head": {"ref": "feat/84"},
+            },
+        }
+        sal.handle_pull_request_event(client, "fermix-lang/fermix", payload)
+        self.assertEqual(client.issue_labels[84], {"agent:ready", "status:blocked"})
+        self.assertEqual(client.added, [])
+        self.assertEqual(client.removed, [])
+        self.assertEqual(len(client.comments), 1)
+        self.assertIn("status:blocked", client.comments[0][1])
+
+    def test_parent_human_architecture_ref_is_silent_when_child_issue_claimed(self) -> None:
+        client = FakeClient({139: {"human:architecture"}, 177: {"agent:ready"}})
+        payload = {
+            "action": "opened",
+            "pull_request": {
+                "number": 179,
+                "title": "feat(stage1): syntax ergonomics",
+                "body": "Closes #177\nRefs #139\nLane: agent-3",
+                "head": {"ref": "feat/stage1-syntax-ergonomics"},
+            },
+        }
+        sal.handle_pull_request_event(client, "fermix-lang/fermix", payload)
+        self.assertEqual(client.issue_labels[139], {"human:architecture"})
+        self.assertEqual(
+            client.issue_labels[177],
+            {"agent:ready", "status:in-progress", "lane:agent-3"},
+        )
+        self.assertEqual(client.comments, [])
+
+
 class SyncCrossRepoPinsTests(unittest.TestCase):
     def test_apply_repo_updates_rewrites_all_pin_surfaces(self) -> None:
         old_fermix = "a" * 40
