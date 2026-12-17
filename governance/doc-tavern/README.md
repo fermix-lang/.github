@@ -30,14 +30,14 @@
 
 ### 双模式与领域插件架构
 
-- **动态路由模式（Dynamic Routing，默认）**：由前置路由专家（`00_dispatch_router`）先评估改动范围与象限，在 0 楼输出《派单清单》，采用 **1 套组织级底座（`00_dispatch_router` + 必选 `07_fact_checker`）+ 1–2 位仓库专属领域插件刺头**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)），单次聚焦评审发声批评角色封顶 **3–4 位（含必选事实核查官）**，由 `01_tavern_keeper` 统一裁决收口。
+- **动态路由模式（Dynamic Routing，默认）**：由前置路由专家（`00_dispatch_router`）先评估改动范围与真实风险，在 0 楼输出《派单清单》，采用 **组织级底座（`00_dispatch_router` + 必选 `07_fact_checker` + 必选 `01_tavern_keeper`）+ 按风险动态挂载的通用刺头与仓库专属领域插件**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）。不设死板的人数下限或上限——小改动可只派 1 位对应刺头，复杂跨面改动也可按需多派，唯一准则是每位激活角色必须对应一项具体风险。
 - **全量模式（Full-House，仅维护者显式触发）**：仅在重大版本发布前或跨仓架构变更时由仓库维护者显式拉响，跳过筛选，全员盲审刺头并行上场。
 
 ### 核心资产清单
 
 - [SOP.md](SOP.md)：双模式调度、双层协作协议、四阶段对抗评审协议与 GitHub Discussions 锁定楼层（公开思维链）模板。
-- [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)：精简双层圆桌架构（组织底座 + 5 仓库专属领域插件刺头与触发规则）。
-- [RUBRIC.md](RUBRIC.md)：5+1 维 0–5 分量化放行门禁与一票否决红线。
+- [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)：双层圆桌架构（组织底座 + 5 仓库专属领域插件刺头与触发规则）。
+- [RUBRIC.md](RUBRIC.md)：二元放行门禁（Pass / Fail）、事实核查一票否决红线与评审观察维度。
 - [personas/00_dispatch_router.md](personas/00_dispatch_router.md)：前置路由专家（动态派单与双模式开关）。
 - [personas/01_tavern_keeper.md](personas/01_tavern_keeper.md)：酒馆老板（首席文档架构师 & 主持人）。
 - [personas/02_novice_reader.md](personas/02_novice_reader.md)：大二小白（人话压力测试员）。
@@ -46,7 +46,7 @@
 - [personas/05_hn_red_team.md](personas/05_hn_red_team.md)：毒舌 Hacker News 评论员（对抗性红队）。
 - [personas/06_meta_governance_critic.md](personas/06_meta_governance_critic.md)：元治理刺头（Issue / Discussion / Docs 联动审计员）。
 - [personas/07_fact_checker.md](personas/07_fact_checker.md)：事实核查官（零幻觉证据防线，全模式必选）。
-- [personas/08_cicd_test_entropy_critic.md](personas/08_cicd_test_entropy_critic.md)：CI/CD 减负与测试熵减治理官（专治「只加不减」，强制输出删/并/收口清单）。
+- [personas/08_cicd_test_entropy_critic.md](personas/08_cicd_test_entropy_critic.md)：CI/CD 减负与测试熵减治理官（专治「只加不减」，输出删/并/收口清单）。
 
 ### Diátaxis 文档四象限映射
 
@@ -64,7 +64,7 @@
 
 - **Deterministic CI** guarantees code correctness, ABI contracts, and runnable examples.
 - **Doc Tavern** guarantees newcomer clarity, systems-veteran credibility, Diátaxis structural purity, `Issue ↔ Discussion ↔ Docs` alignment, and **CI/CD lean & test-suite entropy reduction** (countering AI's append-only bloat bias).
-- **Dual Modes & Lean Domain Plugins**: **Dynamic Routing Mode (default)** uses Persona `00_dispatch_router` to pair 1 org-wide base (`00_dispatch_router` + mandatory `07_fact_checker`) with 1–2 repo-specific critics from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md), capping each focused review at **3–4 speaking critic voices (including the mandatory Fact-Checker)** and synthesizing via `01_tavern_keeper`; **Full-House Mode** is explicitly reserved for the repository owner to trigger full org-wide parallel audits for major releases or cross-repo architecture shifts.
+- **Dual Modes & Lean Domain Plugins**: **Dynamic Routing Mode (default)** uses Persona `00_dispatch_router` to pair the org-wide anchors (`00_dispatch_router` + mandatory `07_fact_checker` + mandatory `01_tavern_keeper`) with whichever base critics and repo-specific critics from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) concrete risk warrants—no hardcoded headcount floor or cap, and no filler roles; **Full-House Mode** is explicitly reserved for the repository owner to trigger full org-wide parallel audits for major releases or cross-repo architecture shifts.
 - **Dual-Layer Split (Architecture vs. Execution)**:
   - **Roundtable / Human (`human:architecture`)**: Decides language semantics, ABI contracts, cross-repo boundaries, governance redlines, and roadmap trade-offs.
   - **Trae Cloud Agents (4 lanes: `lane:agent-1`..`lane:agent-4`)**: Execute spec-locked `agent:ready` tasks; the single source for lane selection priority, claim locks, and blocked handoff lives in [`AGENTS.md` Section 3](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol).

@@ -13,8 +13,8 @@
 ### 二、双模式调度与领域插件协议
 
 - **动态路由模式（Dynamic Routing，默认）**：
-  - 由 **`00_dispatch_router`（前置路由专家）** 在主楼（Floor 0）先扫描目标仓库、改动文件与 Diátaxis 象限，输出《派单清单》（明确写清激活角色、轮休角色与理由）。
-  - 采用 **精简双层圆桌架构**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）：对单仓 `human:architecture` 议题自动挂载 **1 套组织级底座（`00_dispatch_router` + 必选 `07_fact_checker`）+ 1–2 位目标仓库 Domain Plugin 刺头**，单次聚焦评审发声批评角色封顶 **3–4 位（含必选事实核查官）**，由 `01_tavern_keeper` 统一裁决收口；`07_fact_checker` 与 `01_tavern_keeper` 永远必选，不可轮休。
+  - 由 **`00_dispatch_router`（前置路由专家）** 在主楼（Floor 0）先扫描目标仓库、改动文件与真实风险，输出《派单清单》（明确写清激活角色、轮休角色与理由）。
+  - 采用 **双层圆桌架构**（详见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）：以 **组织级必选底座（`00_dispatch_router` + 必选 `07_fact_checker` + 必选 `01_tavern_keeper`）** 为核心，由路由专家按改动风险动态激活所需的通用刺头与目标仓库 Domain Plugin——**不写死人数下限或上限**（单一窄改动可只派 1 位刺头，复杂跨面改动也可按需多派；唯一约束是每位激活角色必须对应一项具体风险，绝不凑数）。`07_fact_checker` 与 `01_tavern_keeper` 永远必选，不可轮休。
 - **全量模式（Full-House，仅维护者显式触发）**：
   - 仅在 **重大版本发布前** 或 **跨仓架构变更** 时，由仓库维护者明确下令开启。
   - 跳过路由裁切，强制并行激活全部通用盲审角色（`02`–`06` + `08`）及对应仓库领域插件。
@@ -34,9 +34,10 @@
 - **盲审楼层（严格独立上下文盲审：1 角色 = 1 独立子代理/会话，严禁在同一对话或单个子代理内分身变脸兼任多个刺头；各席位提交盲审前互不可见彼此草稿，按本次激活名单依序上楼）**：
   - 底座通用刺头（`02` 大二小白、`03` C/C++ 老炮、`04` Rust 工程师、`05` HN 红队、`06` 元治理刺头、`08` CI/CD 与测试熵减治理官）
   - 仓库专属领域插件刺头（见 [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)）
+  - **零配额实证原则**：有几条真实缺陷报几条，必须附带具体文件/行号或命令实测证据；禁止为了凑条数硬编问题，若职责范围内确实无实质问题，直接给出 `LGTM` 并列出已核查路径即可。
 - **事实核查楼（`07_fact_checker · 证据裁定`）**：逐条对照源码、CI 配置、CLI 实测与 Open/Closed Issue，对所有争议打标签：`[已验证事实]` / `[未落地承诺]` / `[文档漂移]` / `[过度宣传]` / `[已实证熵增]`。
-- **圆桌裁决楼（`01_tavern_keeper · 圆桌裁决与边界账本`）**：输出硬产出——逐段改写指令、**「当前已证明边界 vs 未来规划承诺」账本**、**Delete / Merge / Fold 熵减清单**（当 `08` 激活时），以及需要新开的公开追踪 Issue 清单（按 `human:architecture` 与 `agent:ready` 分类）。
-- **终审放行楼（`Final Sign-Off`）**：关联公开追踪 Issue 与修复 PR 链接、量化复审打分（全项 `>= 4` 分）及事实核查官零否决签字确认，帖子保持锁定永久归档。
+- **圆桌裁决楼（`01_tavern_keeper · 圆桌裁决与边界账本`）**：输出硬产出——逐段改写指令、**「当前已证明边界 vs 未来规划承诺」账本**、**Delete / Merge / Fold 熵减清单**（当 `08` 激活且发现真实熵增时），以及需要新开的公开追踪 Issue 清单（按 `human:architecture` 与 `agent:ready` 分类）。
+- **终审放行楼（`Final Sign-Off`）**：关联公开追踪 Issue 与修复 PR 链接，确认通过 [RUBRIC.md](RUBRIC.md) 二元放行门禁（事实核查官零否决、所有实证阻塞项已修复或建单追踪、双语事实同步），帖子保持锁定永久归档。
 
 ---
 
@@ -46,14 +47,14 @@ Hosted in `fermix-lang/.github/governance/doc-tavern/SOP.md`, this SOP is the si
 
 1. **Public Read-Only Debate Channel**: Open one thread per audit target in the `Doc Tavern (文档酒馆)` Announcement category under [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) (`.github` and `fermix-formal` share this host channel) and **lock it immediately** so external readers have transparent read-only access while maintainers and authorized assistant accounts post structured debate floors.
 2. **Dual Dispatch Modes & Domain Plugins (Floor 0)**:
-   - **Dynamic Routing Mode (Default)**: `00_dispatch_router` inspects the target repo/diff and publishes a Dispatch Manifest using the lean two-layer architecture in [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md): single-repo `human:architecture` issues mount **1 org-wide base (`00_dispatch_router` + mandatory `07_fact_checker`) + 1–2 Repo Domain Plugin critics**, capping each focused review at **3–4 speaking critic voices (including the mandatory Fact-Checker)** and synthesizing via `01_tavern_keeper`; `07_fact_checker` and `01_tavern_keeper` are always mandatory.
+   - **Dynamic Routing Mode (Default)**: `00_dispatch_router` inspects the target repo/diff and publishes a Dispatch Manifest using the two-layer architecture in [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md): the org-wide anchors (`00_dispatch_router` + mandatory `07_fact_checker` + mandatory `01_tavern_keeper`) plus whichever base critics and Repo Domain Plugins concrete risk warrants—**no hardcoded headcount floor or cap** (could be 1 critic for a narrow change or more for a cross-cutting change; every activated critic must hunt a concrete risk). `07_fact_checker` and `01_tavern_keeper` are always mandatory.
    - **Full-House Mode (Owner-Triggered Only)**: Activated solely on explicit owner command for **major releases** or **cross-repo architecture shifts**, running all 6 base critics (`02`–`06` + `08`) plus relevant repo plugins concurrently.
 3. **Dual-Layer Split & 4-Lane Trae Cloud Execution**:
    - **Roundtable / Human (`human:architecture`)**: Owns architecture, language/ABI contracts, cross-repo boundaries, and governance policy decisions.
    - **Long-Horizon End-to-End Batching**: Empirical runs show Trae Cloud agents (e.g., DeepSeek) complete pure doc, JSON Schema, and offline test batches (~3,600 lines) in ~8 minutes, making them **best suited for long-horizon, self-contained, end-to-end tasks**. Prefer bundling cohesive vertical slices—especially tasks requiring iterative "compile → test → catch bugs → fix" loops such as full `fermix-wheels` libraries with C23/ASan/UBSan cross-checks, standalone CLI/toolchain suites, or adversarial fuzzing harnesses—into comprehensive `agent:ready` work packages that utilize a 30–60 minute autonomous sandbox cycle. Split into separate issues when isolating disjoint file allowlists across concurrent lanes or separating protected `human:architecture` changes.
    - **Trae Cloud Agents (4 lanes: `lane:agent-1`..`lane:agent-4`)**: Execution-layer single source is [`AGENTS.md` Section 3](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol).
 4. **Four-Phase Review Flow**:
-   - **Phase 1 — Blind Critique (Strict 1-Persona-Per-Context Isolation)**: Every activated critic MUST run in its own isolated context / dedicated subagent (1 persona = 1 subagent, launched in parallel). Never bundle multiple critics into a single subagent or let one model switch hats across personas in the same conversation. Critics review blindly (zero visibility into other critics' drafts) with zero generic praise and at least 3 concrete, path/line-anchored defects each.
+   - **Phase 1 — Blind Critique (Strict 1-Persona-Per-Context Isolation)**: Every activated critic MUST run in its own isolated context / dedicated subagent (1 persona = 1 subagent, launched in parallel). Never bundle multiple critics into a single subagent or let one model switch hats across personas in the same conversation. Critics review blindly (zero visibility into other critics' drafts) and report every real, path/line- or probe-anchored defect found—with **no defect-count quota** (returning `LGTM` with checked paths/commands is valid when clean).
    - **Phase 2 — Evidence Tagging**: `07_fact_checker` verifies every contested claim against live repo files, CI configs, CLI output, and Issue state (`[Verified Fact]`, `[Unshipped Promise]`, `[Doc Drift]`, `[Overclaim]`, `[Verified Bloat]`).
-   - **Phase 3 — Roundtable Verdict & Ledgers**: `01_tavern_keeper` issues rewrite directives, the Proven Boundary vs. Planned Roadmap ledger, a Delete / Merge / Fold ledger (whenever Persona `08` is active), and follow-up tracking Issues classified into `human:architecture` vs. `agent:ready`.
-   - **Phase 4 — Grounded Execution & Rubric Gate**: Link the tracking Issue and fix PR, pass `RUBRIC.md` (`>= 4/5` on all applicable dimensions, zero Fact-Checker vetoes), and leave the thread locked as a permanent audit record.
+   - **Phase 3 — Roundtable Verdict & Ledgers**: `01_tavern_keeper` issues rewrite directives, the Proven Boundary vs. Planned Roadmap ledger, a Delete / Merge / Fold ledger (whenever Persona `08` is active and finds real bloat), and follow-up tracking Issues classified into `human:architecture` vs. `agent:ready`.
+   - **Phase 4 — Grounded Execution & Binary Release Gate**: Link the tracking Issue and fix PR, satisfy the binary Pass/Fail release gate in `RUBRIC.md` (zero Fact-Checker vetoes, all verified blockers fixed or tracked, bilingual factual parity), and leave the thread locked as a permanent audit record.
