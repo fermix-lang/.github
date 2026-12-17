@@ -110,6 +110,53 @@ PR_REVIEW_IMPACT_LABEL_MAP: dict[str, LabelSpec] = {
     spec.name: spec for spec in PR_REVIEW_IMPACT_LABEL_SPECS
 }
 
+# Repo-scoped impact labels prevent compiler-only labels (impact:abi, impact:seed)
+# from bleeding into non-compiler repositories during org-wide label sync.
+REPO_SCOPED_IMPACT_LABELS: dict[str, frozenset[str]] = {
+    "fermix": frozenset({"impact:abi", "impact:tcb", "impact:seed"}),
+    "fermix-formal": frozenset({"impact:tcb"}),
+    "fermix-os": frozenset({"impact:tcb"}),
+    "fermix-wheels": frozenset(),
+    ".github": frozenset(),
+}
+
+# Compiler-only execution/override labels that must never be synced to other repos.
+REPO_SCOPED_COMPILER_ONLY_LABELS: dict[str, frozenset[str]] = {
+    "fermix": frozenset(
+        {
+            "track:no-seed",
+            "seed-break-glass",
+            "stage0-break-glass",
+            "wheel-testing",
+        }
+    ),
+}
+
+# Human-facing community & triage labels preserved across all repos.
+HUMAN_PRESERVED_LABELS: frozenset[str] = frozenset(
+    {
+        "bug",
+        "enhancement",
+        "documentation",
+        "help wanted",
+        "good first issue",
+        "question",
+        "human:architecture",
+        "human:fast-track",
+    }
+)
+
+# Default GitHub boilerplate labels retired across the org (replaced by native
+# Close reasons or irrelevant to non-web repositories).
+RETIRED_NOISE_LABELS: frozenset[str] = frozenset(
+    {
+        "accessibility",
+        "duplicate",
+        "invalid",
+        "wontfix",
+    }
+)
+
 PROTECTED_HUMAN_LABEL = "human:architecture"
 READY_LABEL = "agent:ready"
 IN_PROGRESS_LABEL = "status:in-progress"
@@ -241,10 +288,23 @@ class GitHubApiClient:
         self.request("POST", f"/repos/{repo}/issues/{issue_number}/comments", {"body": body})
 
 
+def review_impact_specs_for_repo(repo: str) -> tuple[LabelSpec, ...]:
+    """Return canonical review:* and repo-scoped impact:* labels for ``repo``.
+
+    Always includes the 3 mutually exclusive ``review:*`` labels. Adds only the
+    ``impact:*`` labels declared for that repository in
+    ``REPO_SCOPED_IMPACT_LABELS`` (unknown repos default to ``review:*`` only).
+    """
+    repo_short = repo.rsplit("/", 1)[-1].strip().lower()
+    allowed_impacts = REPO_SCOPED_IMPACT_LABELS.get(repo_short, frozenset())
+    allowed_names = REVIEW_LABELS | allowed_impacts
+    return tuple(spec for spec in PR_REVIEW_IMPACT_LABEL_SPECS if spec.name in allowed_names)
+
+
 def sync_pr_review_impact_labels(client: GitHubApiClient, repo: str) -> list[LabelSpec]:
-    """Ensure the 6 org-wide PR review/impact labels exist with canonical colors/descriptions."""
+    """Ensure repo-scoped PR review/impact labels exist with canonical colors/descriptions."""
     synced: list[LabelSpec] = []
-    for spec in PR_REVIEW_IMPACT_LABEL_SPECS:
+    for spec in review_impact_specs_for_repo(repo):
         client.ensure_label(repo, spec)
         synced.append(spec)
     return synced
