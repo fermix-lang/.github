@@ -333,8 +333,8 @@ class VerifyGovernanceTests(unittest.TestCase):
         self.assertTrue(any("<details>" in err for err in errors))
 
     def test_pr_metadata_exempts_human_fast_track_label(self) -> None:
-        labels = verify_governance.parse_pr_labels("bug, human:fast-track")
-        errors = verify_governance.check_pr_metadata(
+        labels = gov.parse_pr_labels("bug, human:fast-track")
+        errors = gov.check_pr_metadata(
             pr_title="Fix typo in readme",
             pr_body="Just a quick hand-written fix from a human contributor.",
             pr_author="external-contributor",
