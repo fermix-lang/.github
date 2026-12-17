@@ -263,6 +263,11 @@ class VerifyGovernanceTests(unittest.TestCase):
             "governance/doc-tavern/RUBRIC.md",
             "governance/doc-tavern/personas/00_dispatch_router.md",
             "governance/doc-tavern/personas/08_cicd_test_entropy_critic.md",
+            "governance/doc-tavern/personas/12_abi_binary_layout_auditor.md",
+            "governance/doc-tavern/personas/13_crypto_pq_gm_interop_auditor.md",
+            "governance/doc-tavern/personas/14_capability_privilege_boundary_auditor.md",
+            "governance/doc-tavern/personas/15_formal_spec_code_alignment_auditor.md",
+            "governance/doc-tavern/personas/16_embedded_kernel_host_integrator.md",
             "scripts/trae_hook_guard.py",
             ".github/workflows/_reusable-release.yml",
         }
