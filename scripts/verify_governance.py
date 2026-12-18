@@ -483,6 +483,40 @@ def check_pr_metadata(
 DOMINO_PUSH_PATHS_RE = re.compile(
     r"(?ms)^on:\s*\n(?:.*?\n)*?\s{2}push:\s*\n(?:\s{4}.*\n)*?\s{4}(?:paths|paths-ignore):"
 )
+CONCURRENCY_HEADER_RE = re.compile(r"^([ \t]*)concurrency:[ \t]*(?:#.*)?$")
+CANCEL_IN_PROGRESS_FALSE_RE = re.compile(
+    r"(?m)^[ \t]+cancel-in-progress:[ \t]*false(?:[ \t]*#.*)?$"
+)
+CANCEL_IN_PROGRESS_TRUE_RE = re.compile(
+    r"(?m)^[ \t]+cancel-in-progress:[ \t]*true(?:[ \t]*#.*)?$"
+)
+
+
+def _extract_concurrency_blocks(text: str) -> list[str]:
+    """Extract indented body blocks for all `concurrency:` mappings in YAML text."""
+    lines = _strip_yaml_comments(text).splitlines()
+    blocks: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        match = CONCURRENCY_HEADER_RE.match(lines[idx])
+        if match is None:
+            idx += 1
+            continue
+        header_indent = len(match.group(1))
+        idx += 1
+        body: list[str] = []
+        while idx < len(lines):
+            line = lines[idx]
+            if not line.strip():
+                idx += 1
+                continue
+            indent = len(line) - len(line.lstrip(" \t"))
+            if indent <= header_indent:
+                break
+            body.append(line)
+            idx += 1
+        blocks.append("\n".join(body))
+    return blocks
 
 
 def check_domino_refresh_contract(repo_root: Path | None = None) -> list[str]:
@@ -509,6 +543,23 @@ def check_domino_refresh_contract(repo_root: Path | None = None) -> list[str]:
             ".github/workflows/ci-refresh-open-prs.yml must include "
             "`FERMIX_ORG_SYNC_TOKEN` fallback for `ci_bot_token` "
             "(`${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN }}`)."
+        )
+    concurrency_blocks = _extract_concurrency_blocks(text)
+    if not concurrency_blocks:
+        errors.append(
+            ".github/workflows/ci-refresh-open-prs.yml must declare a `concurrency:` "
+            "block with `cancel-in-progress: false` so consecutive merges serialize "
+            "instead of cancelling Domino PR refresh."
+        )
+    elif any(CANCEL_IN_PROGRESS_TRUE_RE.search(blk) for blk in concurrency_blocks):
+        errors.append(
+            ".github/workflows/ci-refresh-open-prs.yml must set `cancel-in-progress: false` "
+            "(found `cancel-in-progress: true`, which cancels in-flight Domino PR refreshes)."
+        )
+    elif not any(CANCEL_IN_PROGRESS_FALSE_RE.search(blk) for blk in concurrency_blocks):
+        errors.append(
+            ".github/workflows/ci-refresh-open-prs.yml `concurrency:` block must explicitly "
+            "set `cancel-in-progress: false`."
         )
     return errors
 
