@@ -548,6 +548,9 @@ class DominoRefreshContractTests(unittest.TestCase):
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: ci-refresh-open-prs
+  cancel-in-progress: false
 jobs:
   refresh:
     uses: fermix-lang/.github/.github/workflows/ci-refresh-open-prs.yml@main
@@ -577,6 +580,7 @@ jobs:
                 encoding="utf-8",
             )
             errors = gov.check_domino_refresh_contract(Path(tmp))
-            self.assertEqual(len(errors), 2)
+            self.assertEqual(len(errors), 3)
             self.assertTrue(any("paths:" in e for e in errors))
             self.assertTrue(any("FERMIX_ORG_SYNC_TOKEN" in e for e in errors))
+            self.assertTrue(any("concurrency:" in e for e in errors))

@@ -5,7 +5,8 @@ Determines:
 1. Whether an open PR should be refreshed when CI/governance gates change on
    the base branch (`evaluate_pr_refresh`).
 2. Which `Blocked by #N` / `Depends on #N` references appear in a PR body
-   (`extract_blocked_by_refs`).
+   (`extract_blocked_by_refs`) and whether any dependency cycles exist
+   (`detect_blocker_cycles`, `select_cycle_members`).
 3. Which `BEHIND` open PR(s) should advance next in Domino single-head mode
    (`select_domino_refresh_targets`).
 
@@ -31,6 +32,40 @@ BLOCKED_BY_CLAUSE_RE = re.compile(
     r"(?i)\b(?:blocked\s+by|depends\s+on)\s*:?\s*((?:(?:,|\band\b|&|/|\s)*#\d+)+)"
 )
 ISSUE_NUM_RE = re.compile(r"#(\d+)")
+
+# Canonical blocking labels mirrored from auto_merge_policy.py (kept self-contained
+# because ci-refresh-open-prs.yml sparse-checkouts only scripts/pr_refresh_policy.py).
+BLOCKING_LABELS: frozenset[str] = frozenset(
+    {
+        "review:deep",
+        "impact:abi",
+        "impact:tcb",
+        "impact:seed",
+        "human:architecture",
+        "status:blocked",
+        "stage0-break-glass",
+        "seed-break-glass",
+        "do-not-merge",
+    }
+)
+
+FAILING_CHECK_CONCLUSIONS: frozenset[str] = frozenset(
+    {
+        "FAILURE",
+        "ERROR",
+        "TIMED_OUT",
+        "CANCELLED",
+        "ACTION_REQUIRED",
+        "STARTUP_FAILURE",
+    }
+)
+
+FAILING_STATUS_STATES: frozenset[str] = frozenset(
+    {
+        "FAILURE",
+        "ERROR",
+    }
+)
 
 ALL_SCOPE_EXACT: frozenset[str] = frozenset(
     {
@@ -117,21 +152,140 @@ def extract_blocked_by_refs(pr_body: str) -> tuple[int, ...]:
     return tuple(sorted(refs))
 
 
+def detect_blocker_cycles(
+    open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]],
+) -> tuple[tuple[int, ...], ...]:
+    """Find all elementary `Blocked by` / `Depends on` dependency cycles deterministically.
+
+    Returns canonical cycles sorted lexicographically, each rotated to start and end at
+    its smallest PR number (e.g. `(10, 11, 10)` or `(10, 10)` for a self-loop).
+    """
+    adj: dict[int, tuple[int, ...]] = {}
+    for raw_node, raw_deps in open_blockers_by_pr.items():
+        if isinstance(raw_node, bool) or not isinstance(raw_node, int) or raw_node <= 0:
+            continue
+        deps = tuple(
+            sorted(
+                {
+                    d
+                    for d in raw_deps
+                    if isinstance(d, int) and not isinstance(d, bool) and d > 0
+                }
+            )
+        )
+        if deps:
+            adj[raw_node] = deps
+
+    cycles: set[tuple[int, ...]] = set()
+
+    def _dfs(start: int, curr: int, path: list[int], in_path: set[int]) -> None:
+        for nxt in adj.get(curr, ()):
+            if nxt == start:
+                cycles.add((*path, start))
+            elif nxt > start and nxt not in in_path and nxt in adj:
+                path.append(nxt)
+                in_path.add(nxt)
+                _dfs(start, nxt, path, in_path)
+                in_path.remove(nxt)
+                path.pop()
+
+    for start in sorted(adj):
+        _dfs(start, start, [start], {start})
+
+    return tuple(sorted(cycles))
+
+
+def select_cycle_members(
+    cycles: Sequence[Sequence[int]],
+) -> dict[int, tuple[int, ...]]:
+    """Map every PR participating in any detected cycle to its canonical cycle tuple."""
+    normalized: list[tuple[int, ...]] = []
+    for raw_cycle in cycles:
+        cleaned = tuple(
+            n for n in raw_cycle if isinstance(n, int) and not isinstance(n, bool) and n > 0
+        )
+        if len(cleaned) >= 2:
+            normalized.append(cleaned)
+
+    members_map: dict[int, tuple[int, ...]] = {}
+    for cycle in sorted(normalized, key=lambda c: (len(c), c)):
+        members = cycle[:-1] if cycle[0] == cycle[-1] else cycle
+        for pr_num in members:
+            members_map.setdefault(pr_num, cycle)
+
+    return {k: members_map[k] for k in sorted(members_map)}
+
+
+def _extract_pr_labels(pr: Mapping[str, Any]) -> set[str]:
+    """Extract normalized lowercase label names from GitHub JSON dicts or string lists."""
+    raw = pr.get("labels")
+    if not isinstance(raw, Sequence) or isinstance(raw, str | bytes):
+        return set()
+    names: set[str] = set()
+    for item in raw:
+        if isinstance(item, Mapping):
+            name = str(item.get("name") or "").strip().lower()
+        elif isinstance(item, str):
+            name = item.strip().lower()
+        else:
+            continue
+        if name:
+            names.add(name)
+    return names
+
+
+def _has_failing_status_check(pr: Mapping[str, Any]) -> bool:
+    """Return True if `statusCheckRollup` contains any completed failing/errored check."""
+    rollup = pr.get("statusCheckRollup")
+    if rollup is None:
+        rollup = pr.get("status_check_rollup")
+    if isinstance(rollup, Mapping):
+        contexts = rollup.get("contexts")
+        if isinstance(contexts, Mapping) and isinstance(contexts.get("nodes"), Sequence):
+            rollup = contexts["nodes"]
+        elif isinstance(rollup.get("nodes"), Sequence):
+            rollup = rollup["nodes"]
+        else:
+            return False
+    if not isinstance(rollup, Sequence) or isinstance(rollup, str | bytes):
+        return False
+    for item in rollup:
+        if not isinstance(item, Mapping):
+            continue
+        conclusion = str(item.get("conclusion") or "").strip().upper()
+        if conclusion in FAILING_CHECK_CONCLUSIONS:
+            return True
+        state = str(item.get("state") or "").strip().upper()
+        if state in FAILING_STATUS_STATES:
+            return True
+    return False
+
+
 def select_domino_refresh_targets(
     prs: Sequence[Mapping[str, Any]],
     open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
     max_domino_refreshes: int = 1,
+    behind_prs: Sequence[int] | set[int] | None = None,
 ) -> tuple[int, ...]:
     """Select at most `max_domino_refreshes` eligible BEHIND PRs in deterministic Domino order.
 
-    Skips Draft PRs, cross-repo PRs, `CONFLICTING` / `DIRTY` PRs, and any PR with >=1
-    still-open blocker ref. Among remaining `BEHIND` PRs, prioritizes `auto_merge=True`
-    (or non-empty `autoMergeRequest`), then lowest PR number (oldest first).
+    Skips Draft PRs, cross-repo PRs, `CONFLICTING` / `DIRTY` PRs, any PR with >=1
+    still-open blocker ref, PRs carrying blocking labels, and PRs with `UNSTABLE`
+    merge state or failing/errored `statusCheckRollup` entries. Accepts PRs with
+    `mergeStateStatus == "BEHIND"` or `mergeStateStatus in {"UNKNOWN", ""}` when
+    confirmed behind via `behind_prs` or `pr["is_behind"]`. Among remaining eligible
+    PRs, prioritizes `auto_merge=True` (or non-empty `autoMergeRequest`), then lowest
+    PR number (oldest first).
     """
     if max_domino_refreshes <= 0:
         return ()
 
     blockers_map = open_blockers_by_pr or {}
+    behind_set: set[int] = {
+        n
+        for n in (behind_prs or ())
+        if isinstance(n, int) and not isinstance(n, bool) and n > 0
+    }
     candidates: list[tuple[bool, int]] = []
 
     for pr in prs:
@@ -152,7 +306,13 @@ def select_domino_refresh_targets(
             continue
         if blockers_map.get(raw_num):
             continue
-        if merge_state != "BEHIND":
+        if _extract_pr_labels(pr) & BLOCKING_LABELS:
+            continue
+        if merge_state == "UNSTABLE" or _has_failing_status_check(pr):
+            continue
+
+        is_git_behind = raw_num in behind_set or bool(pr.get("is_behind"))
+        if merge_state != "BEHIND" and not (merge_state in {"UNKNOWN", ""} and is_git_behind):
             continue
 
         auto_merge = bool(pr.get("auto_merge") or pr.get("autoMergeRequest"))
@@ -336,10 +496,22 @@ def _parse_int_csv(raw: str) -> tuple[int, ...]:
     return tuple(out)
 
 
+def _parse_open_blockers_map(raw_blockers: Any) -> dict[int, list[int]]:
+    open_blockers_by_pr: dict[int, list[int]] = {}
+    if isinstance(raw_blockers, dict):
+        for k, v in raw_blockers.items():
+            if str(k).isdigit() and isinstance(v, list):
+                open_blockers_by_pr[int(k)] = [
+                    int(x) for x in v if isinstance(x, int) and not isinstance(x, bool)
+                ]
+    return open_blockers_by_pr
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Evaluate PR refresh and Domino gate policy.")
     parser.add_argument("--should-refresh", action="store_true")
     parser.add_argument("--extract-blockers", action="store_true")
+    parser.add_argument("--detect-cycles", action="store_true")
     parser.add_argument("--select-domino", action="store_true")
     parser.add_argument("--gate-base", default="")
     parser.add_argument("--gate-head", default="HEAD")
@@ -357,17 +529,38 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(list(extract_blocked_by_refs(body))))
         return 0
 
+    if args.detect_cycles:
+        payload = json.loads(sys.stdin.read() or "{}")
+        raw_blockers = (
+            payload.get("open_blockers_by_pr")
+            if isinstance(payload, dict) and "open_blockers_by_pr" in payload
+            else payload
+        )
+        cycles = detect_blocker_cycles(_parse_open_blockers_map(raw_blockers))
+        cycle_members = select_cycle_members(cycles)
+        print(
+            json.dumps(
+                {
+                    "cycles": [list(cycle) for cycle in cycles],
+                    "cycle_members": {
+                        str(pr_num): list(cycle) for pr_num, cycle in cycle_members.items()
+                    },
+                }
+            )
+        )
+        return 0
+
     if args.select_domino:
         payload = json.loads(sys.stdin.read() or "{}")
         prs = payload.get("prs") if isinstance(payload, dict) else []
         raw_blockers = payload.get("open_blockers_by_pr") if isinstance(payload, dict) else {}
-        open_blockers_by_pr: dict[int, list[int]] = {}
-        if isinstance(raw_blockers, dict):
-            for k, v in raw_blockers.items():
-                if str(k).isdigit() and isinstance(v, list):
-                    open_blockers_by_pr[int(k)] = [
-                        int(x) for x in v if isinstance(x, int) and not isinstance(x, bool)
-                    ]
+        open_blockers_by_pr = _parse_open_blockers_map(raw_blockers)
+        raw_behind = payload.get("behind_prs") if isinstance(payload, dict) else None
+        behind_prs: list[int] | None = None
+        if isinstance(raw_behind, list):
+            behind_prs = [
+                int(x) for x in raw_behind if isinstance(x, int) and not isinstance(x, bool)
+            ]
         limit = (
             int(payload["max_domino_refreshes"])
             if isinstance(payload, dict) and "max_domino_refreshes" in payload
@@ -377,6 +570,7 @@ def main(argv: list[str] | None = None) -> int:
             prs if isinstance(prs, list) else [],
             open_blockers_by_pr=open_blockers_by_pr,
             max_domino_refreshes=limit,
+            behind_prs=behind_prs,
         )
         print(json.dumps(list(selected)))
         return 0
