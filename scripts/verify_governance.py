@@ -8,8 +8,11 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -101,7 +104,7 @@ CONVENTIONAL_TITLE_RE = re.compile(
 TRACKING_REQUIRED_TYPES: frozenset[str] = frozenset({"feat", "fix", "perf"})
 TRACKING_REF_RE = re.compile(
     r"(?im)(?:"
-    r"\b(?:Refs|Ref|Part\s+of|Closes|Close|Fixes|Fix|Relates\s+to)\s*:?\s*"
+    r"\b(?:Refs|Ref|Part\s+of|Closes|Close|Fixes|Fix|Resolves|Resolve|Relates\s+to)\s*:?\s*"
     r"(?:fermix-lang/[A-Za-z0-9_.-]+)?#\d+\b"
     r"|^\s*(?:Check|Done|Checklist)\s*:\s*.+$"
     r"|\((?:fermix-lang/[A-Za-z0-9_.-]+)?#\d+\)"
@@ -480,6 +483,178 @@ def check_pr_metadata(
     return errors
 
 
+AGENT_READY_LABEL = "agent:ready"
+IssueFetcher = Callable[[str, int], dict[str, Any] | None]
+
+_ISSUE_TARGET_PATTERN = (
+    r"(?:"
+    r"https?://github\.com/(?P<url_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(?P<url_num>\d+)(?!\d)"
+    r"|(?P<cross_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<cross_num>\d+)\b"
+    r"|#(?P<bare_num>\d+)\b"
+    r")"
+)
+ISSUE_REF_SCAN_RE = re.compile(
+    r"(?:"
+    r"https?://github\.com/(?P<url_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(?P<url_num>\d+)(?!\d)"
+    r"|(?<![A-Za-z0-9_./-])(?P<cross_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<cross_num>\d+)\b"
+    r"|(?<![A-Za-z0-9_./-])#(?P<bare_num>\d+)\b"
+    r")"
+)
+CLOSING_REF_RE = re.compile(
+    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)" + _ISSUE_TARGET_PATTERN
+)
+KEEP_OPEN_REF_RE = re.compile(
+    r"(?i)\bkeep-open(?:\s*:\s*|\s+)" + _ISSUE_TARGET_PATTERN
+)
+
+
+def _extract_issue_refs(
+    text: str,
+    pattern: re.Pattern[str],
+    default_repo: str,
+) -> list[tuple[str, int]]:
+    """Extract ordered, deduplicated ``(repo, issue_number)`` pairs from text."""
+    seen: set[tuple[str, int]] = set()
+    ordered: list[tuple[str, int]] = []
+    for match in pattern.finditer(text):
+        url_repo = match.group("url_repo")
+        cross_repo = match.group("cross_repo")
+        if url_repo is not None:
+            ref_repo = url_repo
+            issue_num = int(match.group("url_num"))
+        elif cross_repo is not None:
+            ref_repo = cross_repo
+            issue_num = int(match.group("cross_num"))
+        else:
+            if not default_repo:
+                continue
+            ref_repo = default_repo
+            issue_num = int(match.group("bare_num"))
+
+        if issue_num <= 0:
+            continue
+        key = (ref_repo.lower(), issue_num)
+        if key not in seen:
+            seen.add(key)
+            ordered.append((ref_repo, issue_num))
+    return ordered
+
+
+def _fetch_github_issue(repo: str, issue_number: int, token: str) -> dict[str, Any] | None:
+    """Fetch issue metadata from the GitHub REST API using stdlib urllib."""
+    url = f"https://api.github.com/repos/{repo}/issues/{issue_number}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "fermix-lang-governance",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8")
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
+def check_agent_ready_closing_refs(
+    pr_title: str,
+    pr_body: str,
+    repo: str = "",
+    pr_author: str = "",
+    pr_labels: set[str] | None = None,
+    github_token: str = "",
+    issue_fetcher: IssueFetcher | None = None,
+) -> list[str]:
+    """Require a GitHub auto-closing keyword for referenced open ``agent:ready`` issues."""
+    if pr_author.strip() == "dependabot[bot]":
+        return []
+    if pr_labels and HUMAN_FAST_TRACK_LABEL in pr_labels:
+        return []
+
+    combined = f"{pr_title}\n{pr_body}"
+    default_repo = repo.strip()
+    referenced = _extract_issue_refs(combined, ISSUE_REF_SCAN_RE, default_repo)
+    if not referenced:
+        return []
+
+    covered: set[tuple[str, int]] = set()
+    for ref_repo, issue_num in _extract_issue_refs(combined, CLOSING_REF_RE, default_repo):
+        covered.add((ref_repo.lower(), issue_num))
+    for ref_repo, issue_num in _extract_issue_refs(combined, KEEP_OPEN_REF_RE, default_repo):
+        covered.add((ref_repo.lower(), issue_num))
+
+    unclosed = [
+        (ref_repo, issue_num)
+        for ref_repo, issue_num in referenced
+        if (ref_repo.lower(), issue_num) not in covered
+    ]
+    if not unclosed:
+        return []
+
+    fetcher: IssueFetcher
+    if issue_fetcher is not None:
+        fetcher = issue_fetcher
+    else:
+        token = github_token.strip()
+        if not token:
+            print(
+                "Governance warning: GITHUB_TOKEN not set; skipping agent:ready closing-ref check.",
+                file=sys.stderr,
+            )
+            return []
+
+        def _default_fetcher(target_repo: str, target_num: int) -> dict[str, Any] | None:
+            return _fetch_github_issue(target_repo, target_num, token)
+
+        fetcher = _default_fetcher
+
+    errors: list[str] = []
+    for ref_repo, issue_num in unclosed:
+        ref_display = (
+            f"#{issue_num}"
+            if default_repo and ref_repo.lower() == default_repo.lower()
+            else f"{ref_repo}#{issue_num}"
+        )
+        data = fetcher(ref_repo, issue_num)
+        if data is None:
+            print(
+                f"Governance warning: could not fetch issue {ref_display}; "
+                "skipping agent:ready closing-ref check.",
+                file=sys.stderr,
+            )
+            continue
+        if "pull_request" in data:
+            continue
+        if data.get("state") != "open":
+            continue
+
+        raw_labels = data.get("labels")
+        issue_labels: set[str] = set()
+        if isinstance(raw_labels, list):
+            for item in raw_labels:
+                if isinstance(item, dict):
+                    name = item.get("name")
+                    if isinstance(name, str):
+                        issue_labels.add(name)
+                elif isinstance(item, str):
+                    issue_labels.add(item)
+
+        if AGENT_READY_LABEL in issue_labels:
+            errors.append(
+                f"PR references open `{AGENT_READY_LABEL}` issue {ref_display} without a GitHub "
+                f"auto-closing keyword. Add `Closes {ref_display}` (or `Fixes {ref_display}` / "
+                f"`Resolves {ref_display}`) to auto-close it on merge, or add "
+                f"`Keep-open: {ref_display}` if this PR is intentionally partial."
+            )
+    return errors
+
+
 DOMINO_PUSH_PATHS_RE = re.compile(
     r"(?ms)^on:\s*\n(?:.*?\n)*?\s{2}push:\s*\n(?:\s{4}.*\n)*?\s{4}(?:paths|paths-ignore):"
 )
@@ -591,12 +766,26 @@ def main() -> int:
             validate_trae_hooks(require_present=os.environ.get("GITHUB_ACTIONS") == "true")
         )
     if check_pr:
+        pr_title = os.environ.get("PR_TITLE", "")
+        pr_body = os.environ.get("PR_BODY", "")
+        pr_author = os.environ.get("PR_AUTHOR", "")
+        pr_labels = parse_pr_labels(os.environ.get("PR_LABELS", ""))
         all_errors.extend(
             check_pr_metadata(
-                pr_title=os.environ.get("PR_TITLE", ""),
-                pr_body=os.environ.get("PR_BODY", ""),
-                pr_author=os.environ.get("PR_AUTHOR", ""),
-                pr_labels=parse_pr_labels(os.environ.get("PR_LABELS", "")),
+                pr_title=pr_title,
+                pr_body=pr_body,
+                pr_author=pr_author,
+                pr_labels=pr_labels,
+            )
+        )
+        all_errors.extend(
+            check_agent_ready_closing_refs(
+                pr_title=pr_title,
+                pr_body=pr_body,
+                repo=os.environ.get("GITHUB_REPOSITORY", ""),
+                pr_author=pr_author,
+                pr_labels=pr_labels,
+                github_token=os.environ.get("GITHUB_TOKEN", ""),
             )
         )
 

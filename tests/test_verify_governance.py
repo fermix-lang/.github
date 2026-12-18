@@ -1,11 +1,14 @@
-"""Unit tests for verify_governance.py Domino concurrency contract (Issue #46)."""
+"""Unit tests for verify_governance.py Domino concurrency contract and agent:ready closing gate."""
 
 from __future__ import annotations
 
+import io
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -103,6 +106,234 @@ jobs:
             errors = gov.check_domino_refresh_contract(Path(tmp))
             self.assertEqual(len(errors), 1)
             self.assertIn("cancel-in-progress: false", errors[0])
+
+
+def _make_issue(
+    *,
+    state: str = "open",
+    labels: list[str] | None = None,
+    is_pr: bool = False,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "state": state,
+        "labels": [{"name": lbl} for lbl in (labels or [])],
+    }
+    if is_pr:
+        payload["pull_request"] = {"url": "https://api.github.com/repos/fermix-lang/fermix-os/pulls/62"}
+    return payload
+
+
+class VerifyGovernanceAgentReadyClosingRefsTests(unittest.TestCase):
+    def test_open_agent_ready_bare_ref_without_close_fails(self) -> None:
+        calls: list[tuple[str, int]] = []
+
+        def fetcher(repo: str, num: int) -> dict[str, Any] | None:
+            calls.append((repo, num))
+            return _make_issue(state="open", labels=["agent:ready"])
+
+        errors = gov.check_agent_ready_closing_refs(
+            pr_title="feat(os): implement scheduler",
+            pr_body="## Summary\nRefs #59\n",
+            repo="fermix-lang/fermix-os",
+            issue_fetcher=fetcher,
+        )
+        self.assertEqual(calls, [("fermix-lang/fermix-os", 59)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("agent:ready", errors[0])
+        self.assertIn("Closes #59", errors[0])
+        self.assertIn("Keep-open: #59", errors[0])
+
+    def test_open_agent_ready_cross_repo_ref_without_close_fails(self) -> None:
+        calls: list[tuple[str, int]] = []
+
+        def fetcher(repo: str, num: int) -> dict[str, Any] | None:
+            calls.append((repo, num))
+            return _make_issue(state="open", labels=["agent:ready"])
+
+        errors = gov.check_agent_ready_closing_refs(
+            pr_title="feat(os): implement scheduler",
+            pr_body="## Summary\nRefs fermix-lang/fermix-os#59\n",
+            repo="fermix-lang/fermix",
+            issue_fetcher=fetcher,
+        )
+        self.assertEqual(calls, [("fermix-lang/fermix-os", 59)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Closes fermix-lang/fermix-os#59", errors[0])
+        self.assertIn("Keep-open: fermix-lang/fermix-os#59", errors[0])
+
+    def test_open_agent_ready_full_url_without_close_fails(self) -> None:
+        calls: list[tuple[str, int]] = []
+
+        def fetcher(repo: str, num: int) -> dict[str, Any] | None:
+            calls.append((repo, num))
+            return _make_issue(state="open", labels=["agent:ready"])
+
+        errors = gov.check_agent_ready_closing_refs(
+            pr_title="feat(os): implement scheduler",
+            pr_body="## Summary\nSee https://github.com/fermix-lang/fermix-os/issues/59\n",
+            repo="fermix-lang/fermix-os",
+            issue_fetcher=fetcher,
+        )
+        self.assertEqual(calls, [("fermix-lang/fermix-os", 59)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Closes #59", errors[0])
+
+    def test_closing_keywords_pass_without_calling_fetcher(self) -> None:
+        cases = [
+            "Closes #59",
+            "Closes: #59",
+            "Fixes fermix-lang/fermix-os#59",
+            "Resolves #59",
+            "Resolved https://github.com/fermix-lang/fermix-os/issues/59",
+        ]
+        for body_line in cases:
+            with self.subTest(body_line=body_line):
+                calls: list[tuple[str, int]] = []
+
+                def fetcher(
+                    repo: str,
+                    num: int,
+                    _calls: list[tuple[str, int]] = calls,
+                ) -> dict[str, Any] | None:
+                    _calls.append((repo, num))
+                    return _make_issue(state="open", labels=["agent:ready"])
+
+                errors = gov.check_agent_ready_closing_refs(
+                    pr_title="feat(os): implement scheduler (#59)",
+                    pr_body=f"## Summary\n{body_line}\n",
+                    repo="fermix-lang/fermix-os",
+                    issue_fetcher=fetcher,
+                )
+                self.assertEqual(errors, [])
+                self.assertEqual(calls, [])
+
+    def test_keep_open_escape_hatch_passes_without_calling_fetcher(self) -> None:
+        for body in (
+            "Refs #59\nKeep-open: #59",
+            "Refs fermix-lang/fermix-os#59\nKeep-open: fermix-lang/fermix-os#59",
+        ):
+            with self.subTest(body=body):
+                calls: list[tuple[str, int]] = []
+
+                def fetcher(
+                    repo: str,
+                    num: int,
+                    _calls: list[tuple[str, int]] = calls,
+                ) -> dict[str, Any] | None:
+                    _calls.append((repo, num))
+                    return _make_issue(state="open", labels=["agent:ready"])
+
+                errors = gov.check_agent_ready_closing_refs(
+                    pr_title="feat(os): partial step",
+                    pr_body=body,
+                    repo="fermix-lang/fermix-os",
+                    issue_fetcher=fetcher,
+                )
+                self.assertEqual(errors, [])
+                self.assertEqual(calls, [])
+
+    def test_open_non_agent_ready_issue_passes(self) -> None:
+        for labels in (["human:architecture"], []):
+            with self.subTest(labels=labels):
+                def fetcher(
+                    _r: str,
+                    _n: int,
+                    _lbl: list[str] = labels,
+                ) -> dict[str, Any] | None:
+                    return _make_issue(state="open", labels=_lbl)
+
+                errors = gov.check_agent_ready_closing_refs(
+                    pr_title="feat(os): prep work",
+                    pr_body="Refs #262",
+                    repo="fermix-lang/fermix-os",
+                    issue_fetcher=fetcher,
+                )
+                self.assertEqual(errors, [])
+
+    def test_closed_agent_ready_issue_passes(self) -> None:
+        errors = gov.check_agent_ready_closing_refs(
+            pr_title="docs(os): follow-up note",
+            pr_body="Refs #59",
+            repo="fermix-lang/fermix-os",
+            issue_fetcher=lambda _r, _n: _make_issue(state="closed", labels=["agent:ready"]),
+        )
+        self.assertEqual(errors, [])
+
+    def test_pull_request_reference_is_ignored(self) -> None:
+        errors = gov.check_agent_ready_closing_refs(
+            pr_title="docs(os): follow-up to #62",
+            pr_body="Refs #62",
+            repo="fermix-lang/fermix-os",
+            issue_fetcher=lambda _r, _n: _make_issue(
+                state="open", labels=["agent:ready"], is_pr=True
+            ),
+        )
+        self.assertEqual(errors, [])
+
+    def test_human_fast_track_and_dependabot_skip_check(self) -> None:
+        calls: list[tuple[str, int]] = []
+
+        def fetcher(repo: str, num: int) -> dict[str, Any] | None:
+            calls.append((repo, num))
+            return _make_issue(state="open", labels=["agent:ready"])
+
+        self.assertEqual(
+            gov.check_agent_ready_closing_refs(
+                pr_title="feat(os): hotfix",
+                pr_body="Refs #59",
+                repo="fermix-lang/fermix-os",
+                pr_labels={"human:fast-track"},
+                issue_fetcher=fetcher,
+            ),
+            [],
+        )
+        self.assertEqual(
+            gov.check_agent_ready_closing_refs(
+                pr_title="chore(deps): bump foo",
+                pr_body="Refs #59",
+                repo="fermix-lang/fermix-os",
+                pr_author="dependabot[bot]",
+                issue_fetcher=fetcher,
+            ),
+            [],
+        )
+        self.assertEqual(calls, [])
+
+    def test_missing_github_token_skips_gracefully_with_warning(self) -> None:
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            errors = gov.check_agent_ready_closing_refs(
+                pr_title="feat(os): implement scheduler",
+                pr_body="Refs #59",
+                repo="fermix-lang/fermix-os",
+                github_token="",
+            )
+        self.assertEqual(errors, [])
+        self.assertIn("GITHUB_TOKEN", buf.getvalue())
+
+    def test_fetcher_returning_none_skips_gracefully_with_warning(self) -> None:
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            errors = gov.check_agent_ready_closing_refs(
+                pr_title="feat(os): implement scheduler",
+                pr_body="Refs #59",
+                repo="fermix-lang/fermix-os",
+                issue_fetcher=lambda _r, _n: None,
+            )
+        self.assertEqual(errors, [])
+        self.assertIn("could not fetch issue #59", buf.getvalue())
+
+    def test_resolves_keyword_satisfies_pr_metadata_tracking_ref(self) -> None:
+        body = (
+            "<details><summary>简体中文</summary>\n\n摘要\n\n</details>\n\n"
+            "## Summary\nResolves #59\n\n"
+            "## Verification\n- [x] Tested\n"
+        )
+        errors = gov.check_pr_metadata(
+            pr_title="feat(os): implement scheduler",
+            pr_body=body,
+        )
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

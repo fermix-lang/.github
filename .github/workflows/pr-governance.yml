@@ -57,6 +57,7 @@ jobs:
       - name: Validate PR title, tracking ref, and bilingual body
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
