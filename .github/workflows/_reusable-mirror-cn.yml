@@ -1,0 +1,162 @@
+name: Reusable · Mirror to China Platforms (CNB & AtomGit)
+
+on:
+  workflow_call:
+    inputs:
+      control_plane_ref:
+        description: Git ref or 40-char SHA of fermix-lang/.github to load mirror scripts from
+        required: false
+        type: string
+        default: main
+      cnb_repo:
+        description: Target CNB repository slug (defaults to caller github.repository)
+        required: false
+        type: string
+        default: ""
+      atomgit_host:
+        description: Target AtomGit/GitCode host (e.g. atomgit.com or gitcode.com)
+        required: false
+        type: string
+        default: atomgit.com
+      atomgit_repo:
+        description: Target AtomGit repository slug (defaults to caller github.repository)
+        required: false
+        type: string
+        default: ""
+      sync_releases:
+        description: Whether to sync GitHub Releases and binary assets to CNB
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        description: Optional single release tag to sync (empty syncs recent published releases)
+        required: false
+        type: string
+        default: ""
+    secrets:
+      cnb_mirror_token:
+        description: CNB personal access token with repo-code:rw and repo-release:rw
+        required: false
+      atomgit_mirror_token:
+        description: Optional AtomGit/GitCode personal access token with repo write permission
+        required: false
+      atomgit_username:
+        description: Optional AtomGit/GitCode username paired with atomgit_mirror_token
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror-cnb:
+    name: Mirror Git & Releases to CNB
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source repository (full history & tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout control-plane release mirror script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: fermix-lang/.github
+          ref: ${{ inputs.control_plane_ref }}
+          path: .fermix-control-plane
+          sparse-checkout: |
+            scripts/mirror_cn_release.py
+          persist-credentials: false
+
+      - name: Push main branch and tags to CNB
+        env:
+          CNB_MIRROR_TOKEN: ${{ secrets.cnb_mirror_token }}
+          TARGET_REPO: ${{ inputs.cnb_repo || github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CNB_MIRROR_TOKEN}" ]; then
+            echo "::notice::CNB_MIRROR_TOKEN is not configured; skipping CNB mirror."
+            exit 0
+          fi
+
+          ASKPASS="$(mktemp)"
+          trap 'rm -f "${ASKPASS}"' EXIT
+          cat <<'EOF' > "${ASKPASS}"
+          #!/bin/sh
+          case "$1" in
+            *Username*|*username*) printf '%s\n' "cnb" ;;
+            *) printf '%s\n' "${CNB_MIRROR_TOKEN}" ;;
+          esac
+          EOF
+          chmod 700 "${ASKPASS}"
+
+          REMOTE_URL="https://cnb.cool/${TARGET_REPO}.git"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS}" \
+            git push --force "${REMOTE_URL}" "refs/remotes/origin/main:refs/heads/main"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS}" \
+            git push --force --tags "${REMOTE_URL}"
+
+      - name: Sync GitHub Releases and binary assets to CNB
+        if: inputs.sync_releases
+        env:
+          CNB_MIRROR_TOKEN: ${{ secrets.cnb_mirror_token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_REPO: ${{ github.repository }}
+          TARGET_REPO: ${{ inputs.cnb_repo || github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CNB_MIRROR_TOKEN}" ]; then
+            echo "::notice::CNB_MIRROR_TOKEN is not configured; skipping CNB release sync."
+            exit 0
+          fi
+          python3 .fermix-control-plane/scripts/mirror_cn_release.py \
+            --github-repo "${SOURCE_REPO}" \
+            --cnb-repo "${TARGET_REPO}" \
+            --tag "${RELEASE_TAG}"
+
+  mirror-atomgit:
+    name: Mirror Git to AtomGit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source repository (full history & tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Push main branch and tags to AtomGit
+        env:
+          ATOMGIT_MIRROR_TOKEN: ${{ secrets.atomgit_mirror_token }}
+          ATOMGIT_USERNAME: ${{ secrets.atomgit_username }}
+          TARGET_HOST: ${{ inputs.atomgit_host }}
+          TARGET_REPO: ${{ inputs.atomgit_repo || github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ATOMGIT_MIRROR_TOKEN}" ] || [ -z "${ATOMGIT_USERNAME}" ]; then
+            echo "::notice::ATOMGIT_MIRROR_TOKEN or ATOMGIT_USERNAME is not configured; skipping AtomGit mirror."
+            exit 0
+          fi
+
+          ASKPASS="$(mktemp)"
+          trap 'rm -f "${ASKPASS}"' EXIT
+          cat <<'EOF' > "${ASKPASS}"
+          #!/bin/sh
+          case "$1" in
+            *Username*|*username*) printf '%s\n' "${ATOMGIT_USERNAME}" ;;
+            *) printf '%s\n' "${ATOMGIT_MIRROR_TOKEN}" ;;
+          esac
+          EOF
+          chmod 700 "${ASKPASS}"
+
+          REMOTE_URL="https://${TARGET_HOST}/${TARGET_REPO}.git"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS}" \
+            git push --force "${REMOTE_URL}" "refs/remotes/origin/main:refs/heads/main"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS}" \
+            git push --force --tags "${REMOTE_URL}"
