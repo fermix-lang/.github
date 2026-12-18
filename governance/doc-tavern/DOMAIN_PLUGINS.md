@@ -14,7 +14,7 @@
 | `fermix-lang/fermix` | `12`（ABI/调用约定）+ `16`（嵌入式/宿主 FFI）、`13`（密码/包信封）+ `14`（能力边界）、`15`（规范-代码对齐） | **C23/Rust ABI Boundary Veteran** + **LL(2)/MVS Semantics Gatekeeper** | 语法人体工学与 LL(2) 歧义排查、MVS 语义一致性、`"FMX1"`/`FMXPKG1` 与弹性 ABI 热升级、`--profile=library` 零 `stdio`/ctor/TLS、768 KiB 静态二进制体积预算 |
 | `fermix-lang/fermix-formal` | `15`（形式化与三端对齐）+ `14`（能力格） | **Lean 4 Pure-Kernel Auditor** + **Spec-to-Implementation Alignment Critic** | 零 `sorry` / 零自定义公理（pure-kernel）、杜绝空洞前提（vacuous hypotheses）、`fermix-formal` ↔ 规范文档 ↔ 编译器/包工具三端逐条对齐 |
 | `fermix-lang/fermix-wheels` | `12` + `16`（FFI/跨架构）、`13`（SM2/SM3/PQ 测试向量） | **RFC/Adversarial Vector Red-Teamer** + **Pure-Fermix Dogfooding Critic** | 零 `raw(FFI)` 绕过（纯 Fermix 狗粮底线）、ASan/UBSan/TSan 零告警、RFC / GB / NIST 边界与对抗性测试向量覆盖 |
-| `fermix-lang/fermix-os` | `14`（Ring 0/Bridge/Ring 3-B 能力隔离）+ `16`（裸机/IRQ 重入）+ `12`（ABI/trap unwinding） | **Ring-0 & Hardware Isolation Veteran** | 零 C 语言可信计算基（zero-C TCB）、L1–L5 能力与 CR3 页表硬件隔离、Ring 3-B 降级封顶、真实 QEMU 启动与串口断言验证 |
+| `fermix-lang/fermix-os` | `14`（Ring 0/Bridge/Ring 3 能力隔离）+ `16`（裸机/IRQ 重入）+ `12`（ABI/trap unwinding） | **Ring-0 & Hardware Isolation Veteran** | 零 C 语言可信计算基（zero-C TCB）、L1–L5 能力与 CR3 页表硬件隔离、Ring 3 降级封顶、真实 QEMU 启动与串口断言验证 |
 | `fermix-lang/.github` | `08`（CI/测试熵减）+ `06`（元治理） | **Supply-Chain & GitHub Actions Security Auditor** | 第三方 Action 40/64 位 Commit SHA 锁定、最小权限 `permissions:`、禁止 `pull_request_target`、反篡改控制面与 Hook 门禁治理 |
 
 > **关于 Web 角色 `09`–`11`**：Doc Tavern v4 总池包含 3 个面向 Web/浏览器/部署站点的专项刺头（`09` 浏览器 UX 与韧性、`10` 零成本性能与托管基准、`11` Web 安全与供应链）。`fermix-lang` 5 个核心仓库均为系统/编译器/内核/控制面仓库，默认轮休 `09`–`11`；仅在显式审计对外文档站点或 Web 前端表面时才按需激活（并遵守 `09`+`10`、`10`+`11` 配对规则）。
@@ -23,7 +23,7 @@
 
 1. **强制共激活配对（Co-Activation Pairs）**：
    - **`12` + `16`**（ABI / FFI 改动）：防止理论上合法的内存布局在真实 freestanding / Linux 内核 / Android NDK / musl / MSVC 宿主接入中翻车。
-   - **`13` + `14`**（签名 / 包信封改动）：防止密码原语本身正确，却在能力天花板或 Ring 0 / Ring 3-B 降级边界留下旁路。
+   - **`13` + `14`**（签名 / 包信封改动）：防止密码原语本身正确，却在能力天花板或 Ring 0 / Ring 3 降级边界留下旁路。
    - **`14` + `15`**（能力格 / 形式化证明改动）：防止 Lean 4 证明的模型比编译器或运行时实际执行的模型更弱或已漂移。
 2. **「无数据不上麦（No Data, No Mic）」探针要求**：
    - `12` 必须附带 ABI golden 快照、LP64/ILP32 `sizeof`/`offsetof` 静态断言、`abi_diff.py` 输出或热升级 sanitizer 日志。
@@ -57,7 +57,7 @@ To keep prompt governance lean across all 5 `fermix-lang` repositories without d
 | `fermix-lang/fermix` | `12` + `16` (ABI/FFI/Host), `13` + `14` (Crypto/Pkg/Caps), `15` (Spec-Code) | **C23/Rust ABI Boundary Veteran** + **LL(2)/MVS Semantics Gatekeeper** | Syntax ergonomics & LL(2) determinism, MVS semantics, `"FMX1"`/`FMXPKG1` & resilient ABI hot-upgrade, `--profile=library` zero `stdio`/ctor/TLS, 768 KiB binary size budget |
 | `fermix-lang/fermix-formal` | `15` + `14` (Formal/Lattice) | **Lean 4 Pure-Kernel Auditor** + **Spec-to-Implementation Alignment Critic** | Zero `sorry` / zero custom axioms, no vacuous hypotheses, strict three-way alignment across `fermix-formal`, specs, and compiler/pkg code |
 | `fermix-lang/fermix-wheels` | `12` + `16` (FFI/Cross-Arch), `13` (SM2/SM3/PQ KATs) | **RFC/Adversarial Vector Red-Teamer** + **Pure-Fermix Dogfooding Critic** | Zero `raw(FFI)` bypasses, sanitizer-clean (ASan/UBSan/TSan) RFC / GB / NIST & adversarial test vectors |
-| `fermix-lang/fermix-os` | `14` (Ring 0/Bridge/Ring 3-B) + `16` (Bare-metal/IRQ) + `12` (ABI/trap) | **Ring-0 & Hardware Isolation Veteran** | Zero-C TCB, L1–L5 capability & CR3 page-table isolation, Ring 3-B ceiling enforcement, real QEMU boot and serial assertion verification |
+| `fermix-lang/fermix-os` | `14` (Ring 0/Bridge/Ring 3) + `16` (Bare-metal/IRQ) + `12` (ABI/trap) | **Ring-0 & Hardware Isolation Veteran** | Zero-C TCB, L1–L5 capability & CR3 page-table isolation, Ring 3 ceiling enforcement, real QEMU boot and serial assertion verification |
 | `fermix-lang/.github` | `08` (CI/Test Entropy) + `06` (Meta-Governance) | **Supply-Chain & GitHub Actions Security Auditor** | 40/64-char SHA pinning, least-privilege `permissions:`, zero `pull_request_target`, anti-tamper governance & hook guards |
 
 > **Web Roles `09`–`11`**: The full 17-role Doc Tavern v4 specification reserves `09` (Browser UX & Resilience), `10` (Zero-Cost Performance & Hosting Benchmark), and `11` (Web/Edge Security & Supply-Chain) for deployed web/browser surfaces. On non-web `fermix-lang` repositories, `09`–`11` remain benched unless a deployed web/docs site is explicitly under audit (where `09`+`10` and `10`+`11` co-activation applies).
@@ -66,7 +66,7 @@ To keep prompt governance lean across all 5 `fermix-lang` repositories without d
 
 1. **Co-Activation Pairs**:
    - **`12` + `16`** on ABI/FFI changes (prevents theoretically valid layouts from breaking real-world freestanding/kernel/NDK/MSVC host embedding).
-   - **`13` + `14`** on signing/package changes (prevents valid crypto primitives from leaving privilege-ceiling or Ring 0 / Ring 3-B downgrade loopholes).
+   - **`13` + `14`** on signing/package changes (prevents valid crypto primitives from leaving privilege-ceiling or Ring 0 / Ring 3 downgrade loopholes).
    - **`14` + `15`** on capability/formal changes (prevents formal theorems from proving a weaker or drifted model than the compiler/runtime enforces).
 2. **"No Data, No Mic" Pre-flight Probes**:
    - `12`: Golden ABI snapshots, LP64/ILP32 static-assert/size checks, `abi_diff.py` output, or hot-upgrade sanitizer logs.
