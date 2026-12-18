@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "repo": "fermix-lang/.github",
+  "session_start_context": "fermix-lang/.github control-plane redlines: (1) Never push directly to main/master, never force-push, and never run `git reset --hard`. (2) Never create root `TODO.md`; track work in GitHub Issues/Discussions. (3) Protected control-plane files (`.trae/**`, `.github/workflows/**`, `scripts/verify_governance.py`, `scripts/trae_hook_guard.py`, `scripts/trae_hook_policy.json`) require explicit maintainer authorization. (4) Org-wide Doc Tavern SSOT lives in `governance/doc-tavern/` (Dynamic Routing default; Full-House owner-triggered only). (5) Dual-layer 4-lane Trae cloud rules: Roundtable/Human decides `human:architecture`; cloud agents (2 accounts x 2 agents = `lane:agent-1`..`lane:agent-4`) claim only spec-locked `agent:ready` tasks (prefer `track:no-seed`) with `status:in-progress` / `status:blocked` claim locks. (6) CI/CD Watchman: never stop while your open PR has failing CI checks; reproduce, fix, push, and verify green checks first.",
+  "protected_exact_paths": [
+    "TODO.md",
+    "scripts/verify_governance.py",
+    "scripts/trae_hook_guard.py",
+    "scripts/trae_hook_policy.json"
+  ],
+  "protected_dir_prefixes": [
+    ".trae",
+    ".github/workflows"
+  ],
+  "protected_globs": [],
+  "protected_exemptions": [],
+  "protected_branches": [
+    "main",
+    "master"
+  ],
+  "local_gate_commands": [
+    {
+      "label": "unit tests",
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests"
+      ],
+      "timeout": 90
+    },
+    {
+      "label": "verify_docs",
+      "command": [
+        "{python}",
+        "scripts/verify_docs.py"
+      ],
+      "timeout": 90
+    }
+  ],
+  "in_progress_label": "status:in-progress"
+}

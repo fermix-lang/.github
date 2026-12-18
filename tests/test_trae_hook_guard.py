@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -87,6 +88,7 @@ class PreToolUseTests(unittest.TestCase):
             ".github/workflows/ci.yml",
             "scripts/verify_governance.py",
             "scripts/trae_hook_guard.py",
+            "scripts/trae_hook_policy.json",
         )
         for path in protected:
             with self.subTest(path=path):
@@ -219,7 +221,6 @@ class StopHookScheduleAndGateTests(unittest.TestCase):
         self.assertIn("verify_docs", reason)
         self.assertIn("unpushed commit", reason)
 
-
     def test_ci_watchman_blocks_failing_and_pending_checks_and_allows_green(self) -> None:
         head_sha = "a" * 40
         with (
@@ -348,6 +349,260 @@ class StopHookScheduleAndGateTests(unittest.TestCase):
         )
         parsed_deny = json.loads(proc_deny.stdout)
         self.assertEqual(parsed_deny["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+class DeclarativePolicyTests(unittest.TestCase):
+    def test_repo_policy_file_loads_and_matches_defaults(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(guard.POLICY_ENV_VAR, None)
+            policy = guard.load_policy(repo_root=ROOT)
+
+        self.assertEqual(policy, guard.DEFAULT_POLICY)
+        self.assertEqual(policy.repo, "fermix-lang/.github")
+        self.assertIn("scripts/trae_hook_policy.json", policy.protected_exact_paths)
+        self.assertEqual(policy.in_progress_label, "status:in-progress")
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            policy.repo = "other/repo"  # type: ignore[misc]
+
+    def test_default_fallback_when_policy_file_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(guard.POLICY_ENV_VAR, None)
+            policy = guard.load_policy(repo_root=Path(td))
+            self.assertEqual(policy, guard.DEFAULT_POLICY)
+
+    def test_custom_policy_overrides_globs_exemptions_branches_gates_and_label(self) -> None:
+        custom = {
+            "version": 1,
+            "repo": "fermix-lang/fermix",
+            "session_start_context": "Custom fermix-lang/fermix context.",
+            "protected_exact_paths": ["Cargo.lock"],
+            "protected_dir_prefixes": [".github/workflows/"],
+            "protected_globs": ["crates/**/frozen/*.rs", "docs/*.lock"],
+            "protected_exemptions": [
+                ".github/workflows/sandbox-preview.yml",
+                "crates/demo/frozen/ok_*.rs",
+            ],
+            "protected_branches": ["main", "release/v1"],
+            "local_gate_commands": [
+                {
+                    "label": "echo pass",
+                    "command": ["{python}", "-c", "import sys; sys.exit(0)"],
+                    "timeout": 15,
+                }
+            ],
+            "in_progress_label": "workflow:active",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            policy_file = root / "custom_policy.json"
+            policy_file.write_text(json.dumps(custom), encoding="utf-8")
+
+            policy = guard.load_policy(repo_root=root, policy_path=policy_file)
+            self.assertEqual(policy.repo, "fermix-lang/fermix")
+            self.assertEqual(
+                guard.handle_session_start(policy=policy)["hookSpecificOutput"][
+                    "additionalContext"
+                ],
+                "Custom fermix-lang/fermix context.",
+            )
+
+            # Exact, prefix, and glob protections
+            self.assertIsNotNone(guard.check_file_path("Cargo.lock", root, policy=policy))
+            self.assertIsNotNone(
+                guard.check_file_path(".github/workflows/ci.yml", root, policy=policy)
+            )
+            self.assertIsNotNone(
+                guard.check_file_path("crates/core/frozen/abi.rs", root, policy=policy)
+            )
+            self.assertIsNotNone(guard.check_file_path("docs/pins.lock", root, policy=policy))
+            # Single-star glob does not cross directories
+            self.assertIsNone(guard.check_file_path("docs/sub/pins.lock", root, policy=policy))
+            # Exemptions override exact/prefix/glob rules
+            self.assertIsNone(
+                guard.check_file_path(".github/workflows/sandbox-preview.yml", root, policy=policy)
+            )
+            self.assertIsNone(
+                guard.check_file_path("crates/demo/frozen/ok_stub.rs", root, policy=policy)
+            )
+
+            # Protected branches
+            self.assertIsNotNone(
+                guard.check_shell_command("git push origin release/v1", policy=policy)
+            )
+            self.assertIsNone(guard.check_shell_command("git push origin master", policy=policy))
+
+            # Local gate command runs using {python}
+            with mock.patch.dict(os.environ, {"TRAE_HOOK_SKIP_LOCAL_GATE": "0"}):
+                self.assertEqual(guard.run_local_gate(root, policy=policy), [])
+
+            # Custom in_progress_label is passed to gh fetcher
+            with mock.patch.object(guard, "_fetch_pending_via_gh", return_value=[]) as mock_gh:
+                guard.check_github_pending_tasks(root, policy=policy)
+                mock_gh.assert_called_once_with(root, "workflow:active")
+
+    def test_custom_local_gate_failure_reports_label(self) -> None:
+        policy = guard.HookPolicy(
+            local_gate_commands=(
+                guard.LocalGateCommand(
+                    label="custom check",
+                    command=("{python}", "-c", "import sys; print('boom'); sys.exit(1)"),
+                    timeout=15,
+                ),
+            )
+        )
+        with mock.patch.dict(os.environ, {"TRAE_HOOK_SKIP_LOCAL_GATE": "0"}):
+            blockers = guard.run_local_gate(ROOT, policy=policy)
+        self.assertEqual(len(blockers), 1)
+        self.assertIn("custom check", blockers[0])
+        self.assertIn("boom", blockers[0])
+
+    def test_env_var_override_loads_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            policy_file = Path(td) / "env_policy.json"
+            policy_file.write_text(
+                json.dumps({"version": 1, "session_start_context": "Loaded via env var."}),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {guard.POLICY_ENV_VAR: str(policy_file)}):
+                policy = guard.load_policy(repo_root=ROOT)
+                self.assertEqual(policy.session_start_context, "Loaded via env var.")
+
+    def test_missing_explicit_policy_file_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "does_not_exist.json"
+            with self.assertRaises(guard.PolicyValidationError):
+                guard.load_policy(repo_root=Path(td), policy_path=missing)
+            with (
+                mock.patch.dict(os.environ, {guard.POLICY_ENV_VAR: str(missing)}),
+                self.assertRaises(guard.PolicyValidationError),
+            ):
+                guard.load_policy(repo_root=Path(td))
+
+    def test_invalid_json_in_default_or_explicit_policy_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            default_policy = root / "scripts" / "trae_hook_policy.json"
+            default_policy.parent.mkdir(parents=True, exist_ok=True)
+            default_policy.write_text("{not valid json", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(guard.POLICY_ENV_VAR, None)
+                with self.assertRaises(guard.PolicyValidationError):
+                    guard.load_policy(repo_root=root)
+
+    def test_invalid_schema_variants_raise_policy_validation_error(self) -> None:
+        bad_payloads: list[object] = [
+            ["not-an-object"],
+            {"unknown_key": 123},
+            {"version": 2},
+            {"version": True},
+            {"repo": "   "},
+            {"protected_exact_paths": "TODO.md"},
+            {"protected_branches": [""]},
+            {"protected_dir_prefixes": ["/"]},
+            {"local_gate_commands": "not-a-list"},
+            {"local_gate_commands": [{"label": "x", "command": []}]},
+            {"local_gate_commands": [{"label": "x", "command": ["echo"], "timeout": 0}]},
+            {"local_gate_commands": [{"label": "x", "command": ["echo"], "timeout": True}]},
+            {"local_gate_commands": [{"label": "x", "command": ["echo"], "extra": 1}]},
+            {"in_progress_label": ""},
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload), self.assertRaises(guard.PolicyValidationError):
+                guard.parse_policy_dict(payload)
+
+    def test_cli_policy_flag_and_fail_closed_on_invalid_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            custom_path = Path(td) / "policy.json"
+            custom_path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "session_start_context": "CLI custom context",
+                        "protected_globs": ["secrets/*.key"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            proc_start = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "trae_hook_guard.py"),
+                    "--event",
+                    "SessionStart",
+                    "--policy",
+                    str(custom_path),
+                ],
+                input="{}",
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(
+                json.loads(proc_start.stdout)["hookSpecificOutput"]["additionalContext"],
+                "CLI custom context",
+            )
+
+            proc_glob = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "trae_hook_guard.py"),
+                    "--event",
+                    "PreToolUse",
+                    "--policy",
+                    str(custom_path),
+                ],
+                input=json.dumps(
+                    {"tool_name": "Write", "tool_input": {"file_path": "secrets/a.key"}}
+                ),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(
+                json.loads(proc_glob.stdout)["hookSpecificOutput"]["permissionDecision"],
+                "deny",
+            )
+
+            # Fail-closed on invalid JSON for PreToolUse and Stop
+            bad_path = Path(td) / "bad.json"
+            bad_path.write_text("{broken", encoding="utf-8")
+
+            proc_bad_pre = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "trae_hook_guard.py"),
+                    "--event",
+                    "PreToolUse",
+                    "--policy",
+                    str(bad_path),
+                ],
+                input=json.dumps({"tool_name": "Write", "tool_input": {"file_path": "docs/ok.md"}}),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_bad_pre.returncode, 2)
+            self.assertEqual(
+                json.loads(proc_bad_pre.stdout)["hookSpecificOutput"]["permissionDecision"],
+                "deny",
+            )
+
+            proc_bad_stop = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "trae_hook_guard.py"),
+                    "--event",
+                    "Stop",
+                    "--policy",
+                    str(bad_path),
+                ],
+                input="{}",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_bad_stop.returncode, 2)
+            self.assertEqual(json.loads(proc_bad_stop.stdout)["decision"], "block")
 
 
 class VerifyGovernanceTraeHooksTests(unittest.TestCase):

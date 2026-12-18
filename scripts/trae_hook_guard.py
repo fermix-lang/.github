@@ -15,6 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -22,13 +23,20 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 BEIJING_TZ = timezone(timedelta(hours=8))
 
+DEFAULT_POLICY_RELPATH = Path("scripts") / "trae_hook_policy.json"
+POLICY_ENV_VAR = "TRAE_HOOK_POLICY"
+SUPPORTED_POLICY_VERSION = 1
+
+DEFAULT_REPO = "fermix-lang/.github"
+DEFAULT_IN_PROGRESS_LABEL = "status:in-progress"
+
 SESSION_START_CONTEXT = (
     "fermix-lang/.github control-plane redlines: "
     "(1) Never push directly to main/master, never force-push, and never run `git reset --hard`. "
     "(2) Never create root `TODO.md`; track work in GitHub Issues/Discussions. "
     "(3) Protected control-plane files (`.trae/**`, `.github/workflows/**`, "
-    "`scripts/verify_governance.py`, `scripts/trae_hook_guard.py`) require explicit maintainer "
-    "authorization. "
+    "`scripts/verify_governance.py`, `scripts/trae_hook_guard.py`, "
+    "`scripts/trae_hook_policy.json`) require explicit maintainer authorization. "
     "(4) Org-wide Doc Tavern SSOT lives in `governance/doc-tavern/` (Dynamic Routing default; "
     "Full-House owner-triggered only). "
     "(5) Dual-layer 4-lane Trae cloud rules: Roundtable/Human decides `human:architecture`; "
@@ -59,6 +67,7 @@ PROTECTED_EXACT_PATHS: frozenset[str] = frozenset(
         "TODO.md",
         "scripts/verify_governance.py",
         "scripts/trae_hook_guard.py",
+        "scripts/trae_hook_policy.json",
     }
 )
 
@@ -67,6 +76,8 @@ PROTECTED_DIR_PREFIXES: tuple[str, ...] = (
     ".github/workflows",
 )
 
+PROTECTED_BRANCHES: frozenset[str] = frozenset({"main", "master"})
+
 UNCHECKED_BOX_RE = re.compile(r"(?m)^\s*-\s*\[\s\]\s+(.+)$")
 GITHUB_REMOTE_RE = re.compile(
     r"(?:github\.com[:/])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?$"
@@ -74,6 +85,321 @@ GITHUB_REMOTE_RE = re.compile(
 HOME_OR_ROOT_TARGET_RE = re.compile(
     r"^(?:/+|/\*+|~(?:/.*)?|\$HOME(?:/.*)?|\$\{HOME\}(?:/.*)?|/home(?:/[^/\s]+)?/?|/root/?)$"
 )
+
+
+class PolicyValidationError(ValueError):
+    """Raised when a declarative hook policy file is missing (explicit) or invalid."""
+
+
+@dataclass(frozen=True)
+class LocalGateCommand:
+    """Single local verification command executed by the Stop hook."""
+
+    label: str
+    command: tuple[str, ...]
+    timeout: int = 90
+
+
+@dataclass(frozen=True)
+class HookPolicy:
+    """Typed, immutable repository-specific configuration for Trae hook guards."""
+
+    repo: str = DEFAULT_REPO
+    session_start_context: str = SESSION_START_CONTEXT
+    protected_exact_paths: frozenset[str] = PROTECTED_EXACT_PATHS
+    protected_dir_prefixes: tuple[str, ...] = PROTECTED_DIR_PREFIXES
+    protected_globs: tuple[str, ...] = ()
+    protected_exemptions: tuple[str, ...] = ()
+    protected_branches: frozenset[str] = PROTECTED_BRANCHES
+    local_gate_commands: tuple[LocalGateCommand, ...] = (
+        LocalGateCommand(
+            label="unit tests",
+            command=("{python}", "-m", "unittest", "discover", "-s", "tests"),
+            timeout=90,
+        ),
+        LocalGateCommand(
+            label="verify_docs",
+            command=("{python}", "scripts/verify_docs.py"),
+            timeout=90,
+        ),
+    )
+    in_progress_label: str = DEFAULT_IN_PROGRESS_LABEL
+
+
+DEFAULT_POLICY = HookPolicy()
+
+_ALLOWED_POLICY_KEYS: frozenset[str] = frozenset(
+    {
+        "version",
+        "repo",
+        "session_start_context",
+        "protected_exact_paths",
+        "protected_dir_prefixes",
+        "protected_globs",
+        "protected_exemptions",
+        "protected_branches",
+        "local_gate_commands",
+        "in_progress_label",
+    }
+)
+_ALLOWED_LOCAL_GATE_KEYS: frozenset[str] = frozenset({"label", "command", "timeout"})
+
+
+def _normalize_policy_path(raw: str) -> str:
+    cleaned = raw.strip().replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned
+
+
+def _require_non_empty_str(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise PolicyValidationError(f"Policy field `{field}` must be a non-empty string.")
+    return value.strip()
+
+
+def _require_str_list(
+    value: Any,
+    field: str,
+    *,
+    normalize_path: bool = False,
+    strip_trailing_slash: bool = False,
+) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise PolicyValidationError(f"Policy field `{field}` must be a list of strings.")
+    result: list[str] = []
+    for idx, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            raise PolicyValidationError(
+                f"Policy field `{field}[{idx}]` must be a non-empty string."
+            )
+        text = _normalize_policy_path(item) if normalize_path else item.strip()
+        if strip_trailing_slash:
+            text = text.rstrip("/")
+        if not text:
+            raise PolicyValidationError(
+                f"Policy field `{field}[{idx}]` must not be empty after normalization."
+            )
+        result.append(text)
+    return tuple(result)
+
+
+def _parse_local_gate_commands(value: Any) -> tuple[LocalGateCommand, ...]:
+    if not isinstance(value, list):
+        raise PolicyValidationError("Policy field `local_gate_commands` must be a list.")
+    parsed: list[LocalGateCommand] = []
+    for idx, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            raise PolicyValidationError(
+                f"Policy field `local_gate_commands[{idx}]` must be an object."
+            )
+        unknown = sorted(set(entry.keys()) - _ALLOWED_LOCAL_GATE_KEYS)
+        if unknown:
+            raise PolicyValidationError(
+                f"Policy field `local_gate_commands[{idx}]` has unknown key(s): "
+                f"{', '.join(unknown)}."
+            )
+        label = _require_non_empty_str(
+            entry.get("label"), f"local_gate_commands[{idx}].label"
+        )
+        raw_cmd = entry.get("command")
+        if not isinstance(raw_cmd, list) or not raw_cmd:
+            raise PolicyValidationError(
+                f"Policy field `local_gate_commands[{idx}].command` must be a non-empty "
+                "list of strings."
+            )
+        cmd_tokens = _require_str_list(raw_cmd, f"local_gate_commands[{idx}].command")
+        raw_timeout = entry.get("timeout", 90)
+        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, int) or raw_timeout <= 0:
+            raise PolicyValidationError(
+                f"Policy field `local_gate_commands[{idx}].timeout` must be a positive integer."
+            )
+        parsed.append(LocalGateCommand(label=label, command=cmd_tokens, timeout=raw_timeout))
+    return tuple(parsed)
+
+
+def parse_policy_dict(data: Any) -> HookPolicy:
+    """Validate a decoded JSON object and construct an immutable `HookPolicy`."""
+    if not isinstance(data, dict):
+        raise PolicyValidationError("Policy root must be a JSON object.")
+
+    unknown_keys = sorted(set(data.keys()) - _ALLOWED_POLICY_KEYS)
+    if unknown_keys:
+        raise PolicyValidationError(
+            f"Policy contains unknown top-level key(s): {', '.join(unknown_keys)}."
+        )
+
+    if "version" in data:
+        version = data["version"]
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise PolicyValidationError("Policy field `version` must be an integer.")
+        if version != SUPPORTED_POLICY_VERSION:
+            raise PolicyValidationError(
+                f"Unsupported policy version {version}; expected {SUPPORTED_POLICY_VERSION}."
+            )
+
+    repo = (
+        _require_non_empty_str(data["repo"], "repo")
+        if "repo" in data
+        else DEFAULT_POLICY.repo
+    )
+    session_start_context = (
+        _require_non_empty_str(data["session_start_context"], "session_start_context")
+        if "session_start_context" in data
+        else DEFAULT_POLICY.session_start_context
+    )
+    protected_exact_paths = (
+        frozenset(
+            _require_str_list(
+                data["protected_exact_paths"],
+                "protected_exact_paths",
+                normalize_path=True,
+            )
+        )
+        if "protected_exact_paths" in data
+        else DEFAULT_POLICY.protected_exact_paths
+    )
+    protected_dir_prefixes = (
+        _require_str_list(
+            data["protected_dir_prefixes"],
+            "protected_dir_prefixes",
+            normalize_path=True,
+            strip_trailing_slash=True,
+        )
+        if "protected_dir_prefixes" in data
+        else DEFAULT_POLICY.protected_dir_prefixes
+    )
+    protected_globs = (
+        _require_str_list(
+            data["protected_globs"],
+            "protected_globs",
+            normalize_path=True,
+        )
+        if "protected_globs" in data
+        else DEFAULT_POLICY.protected_globs
+    )
+    protected_exemptions = (
+        _require_str_list(
+            data["protected_exemptions"],
+            "protected_exemptions",
+            normalize_path=True,
+        )
+        if "protected_exemptions" in data
+        else DEFAULT_POLICY.protected_exemptions
+    )
+    protected_branches = (
+        frozenset(_require_str_list(data["protected_branches"], "protected_branches"))
+        if "protected_branches" in data
+        else DEFAULT_POLICY.protected_branches
+    )
+    local_gate_commands = (
+        _parse_local_gate_commands(data["local_gate_commands"])
+        if "local_gate_commands" in data
+        else DEFAULT_POLICY.local_gate_commands
+    )
+    in_progress_label = (
+        _require_non_empty_str(data["in_progress_label"], "in_progress_label")
+        if "in_progress_label" in data
+        else DEFAULT_POLICY.in_progress_label
+    )
+
+    return HookPolicy(
+        repo=repo,
+        session_start_context=session_start_context,
+        protected_exact_paths=protected_exact_paths,
+        protected_dir_prefixes=protected_dir_prefixes,
+        protected_globs=protected_globs,
+        protected_exemptions=protected_exemptions,
+        protected_branches=protected_branches,
+        local_gate_commands=local_gate_commands,
+        in_progress_label=in_progress_label,
+    )
+
+
+def _resolve_explicit_policy_path(raw_path: str | Path, repo_root: Path) -> Path:
+    candidate = Path(raw_path)
+    if candidate.is_absolute():
+        return candidate
+    if candidate.exists():
+        return candidate
+    repo_candidate = repo_root / candidate
+    if repo_candidate.exists():
+        return repo_candidate
+    return candidate
+
+
+def load_policy(
+    repo_root: Path = ROOT,
+    policy_path: str | Path | None = None,
+) -> HookPolicy:
+    """Load and validate a `HookPolicy` from JSON, or return `DEFAULT_POLICY`.
+
+    Resolution order:
+    1. Explicit `policy_path` argument (fail-closed if missing or invalid).
+    2. `TRAE_HOOK_POLICY` environment variable (fail-closed if missing or invalid).
+    3. `<repo_root>/scripts/trae_hook_policy.json` if present (fail-closed if invalid).
+    4. Built-in `DEFAULT_POLICY` fallback when no policy file is present.
+    """
+    explicit_raw: str | Path | None = policy_path
+    if explicit_raw is None:
+        env_val = os.environ.get(POLICY_ENV_VAR, "").strip()
+        if env_val:
+            explicit_raw = env_val
+
+    if explicit_raw is not None:
+        target = _resolve_explicit_policy_path(explicit_raw, repo_root)
+        if not target.is_file():
+            raise PolicyValidationError(f"Explicit policy file not found: {explicit_raw}")
+    else:
+        target = repo_root / DEFAULT_POLICY_RELPATH
+        if not target.exists():
+            return DEFAULT_POLICY
+        if not target.is_file():
+            raise PolicyValidationError(f"Default policy path is not a file: {target}")
+
+    try:
+        raw_text = target.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PolicyValidationError(f"Unable to read policy file `{target}`: {exc}") from exc
+
+    try:
+        decoded = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise PolicyValidationError(f"Invalid JSON in policy file `{target}`: {exc}") from exc
+
+    return parse_policy_dict(decoded)
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    """Compile a POSIX-style glob pattern supporting `*`, `?`, and `**` into a regex."""
+    i = 0
+    n = len(pattern)
+    parts: list[str] = ["^"]
+    while i < n:
+        ch = pattern[i]
+        if ch == "*":
+            if i + 1 < n and pattern[i + 1] == "*":
+                if i + 2 < n and pattern[i + 2] == "/":
+                    parts.append("(?:.*/)?")
+                    i += 3
+                else:
+                    parts.append(".*")
+                    i += 2
+            else:
+                parts.append("[^/]*")
+                i += 1
+        elif ch == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(ch))
+            i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def _matches_glob(rel_path: str, pattern: str) -> bool:
+    return _glob_to_regex(pattern).match(rel_path) is not None
 
 
 def classify_beijing_window(now: datetime | None = None) -> str:
@@ -139,18 +465,27 @@ def _extract_git_subcommand(tokens: list[str]) -> tuple[str, list[str]] | None:
     return None
 
 
-def _is_protected_branch_refspec(refspec: str) -> bool:
+def _is_protected_branch_refspec(
+    refspec: str,
+    protected_branches: frozenset[str] = PROTECTED_BRANCHES,
+) -> bool:
     clean = refspec.lstrip("+")
     target = clean.split(":", 1)[1] if ":" in clean else clean
     if target.startswith("refs/heads/"):
         target = target[len("refs/heads/") :]
-    return target in {"main", "master"}
+    return target in protected_branches
 
 
-def check_shell_command(command: str) -> str | None:
+def check_shell_command(
+    command: str,
+    *,
+    policy: HookPolicy | None = None,
+) -> str | None:
     """Return a denial reason if a shell command violates control-plane redlines."""
     if not command.strip():
         return None
+
+    active_policy = policy if policy is not None else DEFAULT_POLICY
 
     for seg in _split_shell_segments(command):
         if not seg:
@@ -214,7 +549,7 @@ def check_shell_command(command: str) -> str | None:
                 positional.append(arg)
             # Check refspecs (either `git push origin main` or `git push main`)
             for ref in positional:
-                if _is_protected_branch_refspec(ref):
+                if _is_protected_branch_refspec(ref, active_policy.protected_branches):
                     return (
                         f"Blocked direct push to protected branch (`{ref}`). "
                         "Use a feature branch and PR."
@@ -239,16 +574,30 @@ def _normalize_repo_relative_path(raw_path: str, repo_root: Path) -> str:
     return candidate
 
 
-def check_file_path(raw_path: str, repo_root: Path = ROOT) -> str | None:
+def check_file_path(
+    raw_path: str,
+    repo_root: Path = ROOT,
+    *,
+    policy: HookPolicy | None = None,
+) -> str | None:
     """Return a denial reason if a file path is protected by control-plane redlines."""
     rel = _normalize_repo_relative_path(raw_path, repo_root)
     if not rel:
         return None
-    if rel in PROTECTED_EXACT_PATHS:
+    active_policy = policy if policy is not None else DEFAULT_POLICY
+
+    for exemption in active_policy.protected_exemptions:
+        if rel == exemption or _matches_glob(rel, exemption):
+            return None
+
+    if rel in active_policy.protected_exact_paths:
         return f"Blocked modification of protected control-plane file: `{rel}`."
-    for prefix in PROTECTED_DIR_PREFIXES:
+    for prefix in active_policy.protected_dir_prefixes:
         if rel == prefix or rel.startswith(f"{prefix}/"):
             return f"Blocked modification under protected directory `{prefix}/`: `{rel}`."
+    for pattern in active_policy.protected_globs:
+        if _matches_glob(rel, pattern):
+            return f"Blocked modification matching protected glob `{pattern}`: `{rel}`."
     return None
 
 
@@ -287,21 +636,28 @@ def _extract_payload_commands_and_paths(payload: dict[str, Any]) -> tuple[list[s
     return commands, paths
 
 
-def handle_session_start() -> dict[str, Any]:
+def handle_session_start(*, policy: HookPolicy | None = None) -> dict[str, Any]:
+    active_policy = policy if policy is not None else DEFAULT_POLICY
     return {
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": SESSION_START_CONTEXT,
+            "additionalContext": active_policy.session_start_context,
         }
     }
 
 
-def handle_pre_tool_use(payload: dict[str, Any], repo_root: Path = ROOT) -> dict[str, Any]:
+def handle_pre_tool_use(
+    payload: dict[str, Any],
+    repo_root: Path = ROOT,
+    *,
+    policy: HookPolicy | None = None,
+) -> dict[str, Any]:
+    active_policy = policy if policy is not None else DEFAULT_POLICY
     tool_name = str(payload.get("tool_name") or payload.get("tool") or "").strip().lower()
     commands, paths = _extract_payload_commands_and_paths(payload)
 
     for cmd in commands:
-        reason = check_shell_command(cmd)
+        reason = check_shell_command(cmd, policy=active_policy)
         if reason is not None:
             return {
                 "hookSpecificOutput": {
@@ -313,7 +669,7 @@ def handle_pre_tool_use(payload: dict[str, Any], repo_root: Path = ROOT) -> dict
 
     if tool_name not in READ_ONLY_TOOLS:
         for path_str in paths:
-            reason = check_file_path(path_str, repo_root=repo_root)
+            reason = check_file_path(path_str, repo_root=repo_root, policy=active_policy)
             if reason is not None:
                 return {
                     "hookSpecificOutput": {
@@ -390,7 +746,10 @@ def _count_unchecked_items(text: str) -> int:
     return len(UNCHECKED_BOX_RE.findall(text or ""))
 
 
-def _fetch_pending_via_gh(repo_root: Path) -> list[str] | None:
+def _fetch_pending_via_gh(
+    repo_root: Path,
+    in_progress_label: str = DEFAULT_IN_PROGRESS_LABEL,
+) -> list[str] | None:
     """Check current branch PR and in-progress issues via `gh` CLI; None if gh unavailable."""
     try:
         pr_proc = _run_cmd(
@@ -424,7 +783,7 @@ def _fetch_pending_via_gh(repo_root: Path) -> list[str] | None:
                 "issue",
                 "list",
                 "--label",
-                "status:in-progress",
+                in_progress_label,
                 "--state",
                 "open",
                 "--json",
@@ -451,7 +810,10 @@ def _fetch_pending_via_gh(repo_root: Path) -> list[str] | None:
     return blockers
 
 
-def _fetch_pending_via_rest(repo_root: Path) -> list[str]:
+def _fetch_pending_via_rest(
+    repo_root: Path,
+    in_progress_label: str = DEFAULT_IN_PROGRESS_LABEL,
+) -> list[str]:
     """Fallback GitHub REST API check for unchecked `- [ ]` items on in-progress issues/PRs."""
     slug = _detect_github_repo(repo_root)
     if not slug:
@@ -466,7 +828,7 @@ def _fetch_pending_via_rest(repo_root: Path) -> list[str]:
         headers["Authorization"] = f"Bearer {token}"
 
     blockers: list[str] = []
-    query = urllib.parse.urlencode({"state": "open", "labels": "status:in-progress"})
+    query = urllib.parse.urlencode({"state": "open", "labels": in_progress_label})
     url = f"https://api.github.com/repos/{slug}/issues?{query}"
     req = urllib.request.Request(url, headers=headers)
     try:
@@ -486,15 +848,19 @@ def _fetch_pending_via_rest(repo_root: Path) -> list[str]:
     return blockers
 
 
-def check_github_pending_tasks(repo_root: Path = ROOT) -> list[str]:
+def check_github_pending_tasks(
+    repo_root: Path = ROOT,
+    *,
+    policy: HookPolicy | None = None,
+) -> list[str]:
     """Check GitHub PR/Issue unchecked `- [ ]` items via `gh`, falling back to REST API."""
     if os.environ.get("TRAE_HOOK_SKIP_GITHUB") == "1":
         return []
-    gh_result = _fetch_pending_via_gh(repo_root)
+    active_policy = policy if policy is not None else DEFAULT_POLICY
+    gh_result = _fetch_pending_via_gh(repo_root, active_policy.in_progress_label)
     if gh_result is not None:
         return gh_result
-    return _fetch_pending_via_rest(repo_root)
-
+    return _fetch_pending_via_rest(repo_root, active_policy.in_progress_label)
 
 
 CI_FAILURE_CONCLUSIONS: frozenset[str] = frozenset(
@@ -681,25 +1047,27 @@ def check_pr_ci_status(
         return []
 
 
-def run_local_gate(repo_root: Path = ROOT) -> list[str]:
-    """Run local unittest and verify_docs gates unless TRAE_HOOK_SKIP_LOCAL_GATE=1."""
+def run_local_gate(
+    repo_root: Path = ROOT,
+    *,
+    policy: HookPolicy | None = None,
+) -> list[str]:
+    """Run configured local gate commands unless TRAE_HOOK_SKIP_LOCAL_GATE=1."""
     if os.environ.get("TRAE_HOOK_SKIP_LOCAL_GATE") == "1":
         return []
 
+    active_policy = policy if policy is not None else DEFAULT_POLICY
     blockers: list[str] = []
-    checks = (
-        ("unit tests", [sys.executable, "-m", "unittest", "discover", "-s", "tests"]),
-        ("verify_docs", [sys.executable, "scripts/verify_docs.py"]),
-    )
-    for label, cmd in checks:
+    for gate in active_policy.local_gate_commands:
+        cmd = [sys.executable if token == "{python}" else token for token in gate.command]
         try:
-            proc = _run_cmd(cmd, cwd=repo_root, timeout=90)
+            proc = _run_cmd(cmd, cwd=repo_root, timeout=gate.timeout)
             if proc.returncode != 0:
                 detail = (proc.stderr or proc.stdout).strip().splitlines()
                 tail = detail[-1] if detail else f"exit code {proc.returncode}"
-                blockers.append(f"Local gate `{label}` failed: {tail}")
+                blockers.append(f"Local gate `{gate.label}` failed: {tail}")
         except (OSError, subprocess.SubprocessError) as exc:
-            blockers.append(f"Local gate `{label}` error: {exc}")
+            blockers.append(f"Local gate `{gate.label}` error: {exc}")
     return blockers
 
 
@@ -708,10 +1076,12 @@ def handle_stop(
     *,
     now: datetime | None = None,
     git_checker: Callable[[Path], list[str]] = check_git_dirty_or_unpushed,
-    github_checker: Callable[[Path], list[str]] = check_github_pending_tasks,
-    local_gate_runner: Callable[[Path], list[str]] = run_local_gate,
+    github_checker: Callable[[Path], list[str]] | None = None,
+    local_gate_runner: Callable[[Path], list[str]] | None = None,
     ci_checker: Callable[[Path, bool], list[str]] = check_pr_ci_status,
+    policy: HookPolicy | None = None,
 ) -> dict[str, Any]:
+    active_policy = policy if policy is not None else DEFAULT_POLICY
     window = classify_beijing_window(now)
     if window == "peak":
         return {}
@@ -732,8 +1102,14 @@ def handle_stop(
 
     # off_peak
     blockers = []
-    blockers.extend(github_checker(repo_root))
-    blockers.extend(local_gate_runner(repo_root))
+    if github_checker is None:
+        blockers.extend(check_github_pending_tasks(repo_root, policy=active_policy))
+    else:
+        blockers.extend(github_checker(repo_root))
+    if local_gate_runner is None:
+        blockers.extend(run_local_gate(repo_root, policy=active_policy))
+    else:
+        blockers.extend(local_gate_runner(repo_root))
     blockers.extend(git_checker(repo_root))
     blockers.extend(ci_checker(repo_root, True))
     if blockers:
@@ -757,6 +1133,28 @@ def _read_stdin_json() -> dict[str, Any]:
         return {}
 
 
+def _fail_closed_policy_response(event: str, error: PolicyValidationError) -> dict[str, Any]:
+    if event == "PreToolUse":
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": f"Blocked due to invalid hook policy: {error}",
+            }
+        }
+    if event == "Stop":
+        return {
+            "decision": "block",
+            "reason": f"Stop gate blocked due to invalid hook policy: {error}",
+        }
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": f"WARNING: invalid hook policy ({error}).",
+        }
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Trae Hook guard for fermix-lang/.github")
     parser.add_argument(
@@ -770,16 +1168,31 @@ def main(argv: list[str] | None = None) -> int:
         default=str(ROOT),
         help="Repository root directory",
     )
+    parser.add_argument(
+        "--policy",
+        default=None,
+        help=(
+            "Path to declarative hook policy JSON file "
+            f"(overrides {POLICY_ENV_VAR} and {DEFAULT_POLICY_RELPATH.as_posix()})"
+        ),
+    )
     args = parser.parse_args(argv)
     repo_root = Path(args.repo_root).resolve()
     payload = _read_stdin_json()
 
+    try:
+        policy = load_policy(repo_root=repo_root, policy_path=args.policy)
+    except PolicyValidationError as exc:
+        print(f"trae_hook_guard policy error: {exc}", file=sys.stderr)
+        print(json.dumps(_fail_closed_policy_response(args.event, exc), ensure_ascii=False))
+        return 2
+
     if args.event == "SessionStart":
-        result = handle_session_start()
+        result = handle_session_start(policy=policy)
     elif args.event == "PreToolUse":
-        result = handle_pre_tool_use(payload, repo_root=repo_root)
+        result = handle_pre_tool_use(payload, repo_root=repo_root, policy=policy)
     else:
-        result = handle_stop(repo_root=repo_root)
+        result = handle_stop(repo_root=repo_root, policy=policy)
 
     print(json.dumps(result, ensure_ascii=False))
     return 0
