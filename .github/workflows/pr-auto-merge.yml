@@ -1,0 +1,34 @@
+name: PR · Auto-Merge Gate
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+      - labeled
+      - unlabeled
+      - synchronize
+      - edited
+      - converted_to_draft
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Evaluate & Enable Auto-Merge
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/_reusable-auto-merge.yml
+    with:
+      pr_number: ${{ github.event.pull_request.number }}
+      control_plane_ref: ${{ github.event.pull_request.head.sha }}
+    secrets:
+      ci_bot_token: ${{ secrets.CI_BOT_TOKEN || secrets.FERMIX_ORG_SYNC_TOKEN }}
