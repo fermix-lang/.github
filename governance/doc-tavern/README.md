@@ -53,8 +53,8 @@
   - [personas/08_cicd_test_entropy_critic.md](personas/08_cicd_test_entropy_critic.md)：CI/CD 减负与测试熵减治理官（专治「只加不减」，输出删/并/收口清单）。
 - **系统、ABI、密码、能力、形式化与嵌入式专项刺头（5 · v4 新增）**：
   - [personas/12_abi_binary_layout_auditor.md](personas/12_abi_binary_layout_auditor.md)：ABI 与调用约定审计官（LP64/ILP32/LLP64/ARM64/RISC-V/大端布局、`sret`、`"FMX1"`、VWT/PWT 热升级、`FmxGenericBufHandle`、`Simd`、`fermix_trap_code`）。
-  - [personas/13_crypto_pq_gm_interop_auditor.md](personas/13_crypto_pq_gm_interop_auditor.md)：密码学、后量子与国密互操作审计官（`FMXPKG1` 16B 信封、AND-hybrid 抗剥离/降级、SM3/SM2 `Z_A` 预处理与 `r||s` 规范化、8B `key_id`、`0x0100–0x01FF` 封顶 Ring 3-B）。
-  - [personas/14_capability_privilege_boundary_auditor.md](personas/14_capability_privilege_boundary_auditor.md)：能力与特权边界审计官（L1–L5 `Perm × Scope`、`Guest(a) ∩ Guest(b) = None`、`allow_caps`、`dyn Interface`/`sink fn` 逆变 `using(...)`、`raw(...)`、Ring 0/Bridge/Ring 3-B 混淆代理人与 TOCTOU）。
+  - [personas/13_crypto_pq_gm_interop_auditor.md](personas/13_crypto_pq_gm_interop_auditor.md)：密码学、后量子与国密互操作审计官（`FMXPKG1` 16B 信封、AND-hybrid 抗剥离/降级、SM3/SM2 `Z_A` 预处理与 `r||s` 规范化、8B `key_id`、`0x0100–0x01FF` 封顶 Ring 3）。
+  - [personas/14_capability_privilege_boundary_auditor.md](personas/14_capability_privilege_boundary_auditor.md)：能力与特权边界审计官（L1–L5 `Perm × Scope`、`Guest(a) ∩ Guest(b) = None`、`allow_caps`、`dyn Interface`/`sink fn` 逆变 `using(...)`、`raw(...)`、Ring 0/Bridge/Ring 3 混淆代理人与 TOCTOU）。
   - [personas/15_formal_spec_code_alignment_auditor.md](personas/15_formal_spec_code_alignment_auditor.md)：形式化与规范-代码三端对齐审计官（Lean 4 空洞前提与 pure-kernel 审计、`fermix-formal` ↔ 规范文档 ↔ 编译器/包工具三端漂移）。
   - [personas/16_embedded_kernel_host_integrator.md](personas/16_embedded_kernel_host_integrator.md)：嵌入式、内核与宿主 FFI 集成官（`--profile=library` 零 `stdio`/ctor/TLS、`--trap=hook` IRQ/多线程重入、freestanding C89–C23 头文件、Android NDK/musl/MSVC、`import-h` 脏头文件降级）。
 - **组织控制面与扩展专项角色（v4.1）**：`21` 组织控制面与多仓协调官（Org Control-Plane & Multi-Repo Coordinator，负责跨 5 仓可复用工作流、pin 漂移、权限边界与 Org Joint Council 统筹）；Web 与工程专项预留角色（`09`–`11`、`17`–`20`，非对应表面默认轮休）。

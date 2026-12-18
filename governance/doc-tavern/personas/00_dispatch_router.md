@@ -39,7 +39,7 @@ Use this matrix as risk-matching guidance rather than a headcount quota; take th
 
 ## Co-Activation Pairs (Non-Negotiable)
 - **`12` + `16`** on ABI/FFI changes (prevents theoretically valid layouts from breaking real-world freestanding/kernel/NDK/MSVC host embedding).
-- **`13` + `14`** on signing/package changes (prevents valid crypto primitives from leaving privilege-ceiling or Ring 0 / Ring 3-B downgrade loopholes).
+- **`13` + `14`** on signing/package changes (prevents valid crypto primitives from leaving privilege-ceiling or Ring 0 / Ring 3 downgrade loopholes).
 - **`14` + `15`** on capability/formal changes (prevents formal theorems from proving a weaker or drifted model than the compiler/runtime enforces).
 - **`09` + `10`** and **`10` + `11`** on web UI / CDN / header surfaces (when applicable).
 
