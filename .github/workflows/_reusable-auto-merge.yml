@@ -14,7 +14,7 @@ on:
         default: main
     secrets:
       ci_bot_token:
-        description: Optional fine-grained token to enable auto-merge on eligible PRs
+        description: Optional fine-grained token to enable or disable auto-merge on PRs
         required: false
 
 permissions:
@@ -40,7 +40,7 @@ jobs:
             scripts/pr_refresh_policy.py
           persist-credentials: false
 
-      - name: Evaluate eligibility and enable auto-merge
+      - name: Evaluate eligibility and reconcile auto-merge
         env:
           GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
           REPO: ${{ github.repository }}
@@ -54,7 +54,7 @@ jobs:
 
           pr_json=$(gh pr view "$PR_NUMBER" \
             --repo "$REPO" \
-            --json number,body,isDraft,isCrossRepository,autoMergeRequest,labels,mergeable)
+            --json number,body,isDraft,isCrossRepository,autoMergeRequest,labels,mergeable,headRefName)
 
           blocker_refs=$(python3 .fermix-control-plane/scripts/auto_merge_policy.py \
             --pr-json "$pr_json" \
@@ -77,10 +77,13 @@ jobs:
             --open-blockers "$open_blockers")
           echo "Auto-merge decision for PR #${PR_NUMBER}: ${decision_json}"
 
-          eligible=$(printf '%s' "$decision_json" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["eligible"] else "false")')
-          if [ "$eligible" = "true" ]; then
+          action=$(printf '%s' "$decision_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["action"])')
+          if [ "$action" = "enable" ]; then
             gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash
             echo "Enabled auto-merge (--auto --squash) on PR #${PR_NUMBER}."
+          elif [ "$action" = "disable" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --disable-auto
+            echo "Disabled auto-merge (--disable-auto) on PR #${PR_NUMBER}."
           else
-            echo "Skipping auto-merge on PR #${PR_NUMBER}."
+            echo "No auto-merge state change needed on PR #${PR_NUMBER}."
           fi
