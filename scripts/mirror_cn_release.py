@@ -175,7 +175,7 @@ def sync_single_release(
     """Create or update a single CNB Release and upload any missing assets."""
     payload = build_cnb_release_payload(gh_release)
     tag = str(payload["tag_name"])
-    assets = [a for a in gh_release.get("assets", []) if isinstance(a, dict)]
+    assets = [a for a in (gh_release.get("assets") or []) if isinstance(a, dict)]
     if dry_run:
         print(
             f"[mirror-cn][dry-run] Would sync release {tag} to {cnb_repo} ({len(assets)} assets)",
@@ -220,7 +220,7 @@ def sync_single_release(
     release_id = str(rel_data.get("id") or "")
     if not release_id:
         raise ApiError(f"CNB release '{tag}' response missing 'id'")
-    existing_assets = [a for a in rel_data.get("assets", []) if isinstance(a, dict)]
+    existing_assets = [a for a in (rel_data.get("assets") or []) if isinstance(a, dict)]
 
     gh_dl_headers = {"Accept": "application/octet-stream"}
     if gh_token:
