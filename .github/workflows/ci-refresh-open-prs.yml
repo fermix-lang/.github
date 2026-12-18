@@ -77,12 +77,11 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          prs_json=$(gh pr list \
+          # Fetch all open PRs via cursor-paginated GraphQL (100/page, no 100-PR truncation)
+          prs_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+            --fetch-open-prs \
             --repo "$REPO" \
-            --state open \
-            --base "$BASE_BRANCH" \
-            --limit 100 \
-            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,body,mergeStateStatus,autoMergeRequest,labels,statusCheckRollup)
+            --base-branch "$BASE_BRANCH")
 
           mapfile -t open_prs < <(printf '%s' "$prs_json" | python3 -c '
           import json, sys
@@ -104,13 +103,26 @@ jobs:
             exit 0
           fi
 
-          # Fetch PR branches and compute locally which open PRs are behind TARGET_SHA
-          declare -A pr_is_behind=()
+          declare -A pr_head_ref=()
+          declare -A pr_head_oid=()
           declare -A pr_is_draft=()
-          behind_prs_csv=""
+          declare -A pr_fetched=()
+          declare -A pr_is_behind=()
           for row in "${open_prs[@]}"; do
             IFS=$'\t' read -r pr_num head_ref head_oid is_draft _mergeable <<< "$row"
+            pr_head_ref[$pr_num]="$head_ref"
+            pr_head_oid[$pr_num]="$head_oid"
             pr_is_draft[$pr_num]="$is_draft"
+          done
+
+          fetch_pr_ref() {
+            local pr_num="$1"
+            local head_ref="$2"
+            local head_oid="$3"
+            if [ "${pr_fetched[$pr_num]:-false}" = "true" ]; then
+              return 0
+            fi
+            pr_fetched[$pr_num]="true"
             git fetch --no-tags origin "+refs/heads/${head_ref}:refs/remotes/origin/${head_ref}" >/dev/null 2>&1 || true
             if ! git cat-file -e "${head_oid}^{commit}" 2>/dev/null; then
               git fetch --no-tags origin "refs/pull/${pr_num}/head" >/dev/null 2>&1 || true
@@ -120,55 +132,26 @@ jobs:
                 pr_is_behind[$pr_num]="false"
               else
                 pr_is_behind[$pr_num]="true"
-                behind_prs_csv="${behind_prs_csv:+${behind_prs_csv},}${pr_num}"
               fi
             fi
-          done
+          }
 
-          # Extract Blocked by #N / Depends on #N refs and check open/closed state (fail-closed)
-          declare -A ref_state_cache=()
+          # Extract and resolve Blocked by #N / Depends on #N refs via batched GraphQL (fail-closed)
+          open_blockers_json=$(printf '%s' "$prs_json" | python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+            --resolve-blockers \
+            --repo "$REPO")
+
           declare -A open_blockers_csv=()
-          open_blockers_json="{}"
-
-          while IFS=$'\t' read -r pr_num refs_csv; do
+          while IFS=$'\t' read -r pr_num csv; do
             [ -n "$pr_num" ] || continue
-            [ -n "$refs_csv" ] || continue
-            open_list=()
-            IFS=',' read -ra ref_nums <<< "$refs_csv"
-            for ref_n in "${ref_nums[@]}"; do
-              [ -n "$ref_n" ] || continue
-              if [ -z "${ref_state_cache[$ref_n]+x}" ]; then
-                if state=$(gh api "repos/${REPO}/issues/${ref_n}" --jq .state 2>/dev/null); then
-                  ref_state_cache[$ref_n]="${state,,}"
-                else
-                  # Fail-closed: treat API errors as open/blocked
-                  ref_state_cache[$ref_n]="open"
-                fi
-              fi
-              if [ "${ref_state_cache[$ref_n]}" != "closed" ]; then
-                open_list+=("$ref_n")
-              fi
-            done
-            if [ "${#open_list[@]}" -gt 0 ]; then
-              csv=$(IFS=','; echo "${open_list[*]}")
-              open_blockers_csv[$pr_num]="$csv"
-              open_blockers_json=$(OPEN_BLOCKERS_JSON="$open_blockers_json" PR_NUM="$pr_num" CSV="$csv" python3 -c '
-          import json, os
-          data = json.loads(os.environ["OPEN_BLOCKERS_JSON"])
-          data[os.environ["PR_NUM"]] = [int(x) for x in os.environ["CSV"].split(",") if x]
-          print(json.dumps(data))
-          ')
-            fi
-          done < <(printf '%s' "$prs_json" | python3 -c '
+            [ -n "$csv" ] || continue
+            open_blockers_csv[$pr_num]="$csv"
+          done < <(printf '%s' "$open_blockers_json" | python3 -c '
           import json, sys
-          sys.path.insert(0, ".fermix-control-plane/scripts")
-          import pr_refresh_policy as policy
-          for pr in json.load(sys.stdin):
-              if pr.get("isCrossRepository"):
-                  continue
-              refs = policy.extract_blocked_by_refs(pr.get("body") or "")
+          data = json.load(sys.stdin)
+          for pr_str, refs in data.items():
               if refs:
-                  print(f"{pr[\"number\"]}\t" + ",".join(str(r) for r in refs))
+                  print(f"{pr_str}\t" + ",".join(str(r) for r in refs))
           ')
 
           # Detect Blocked-by / Depends-on dependency cycles, emit warnings, and draft all cycle PRs
@@ -185,8 +168,11 @@ jobs:
           for cycle in data.get("cycles", []):
               print(" -> ".join(f"#{n}" for n in cycle))
           ')
+
+          cycle_members_csv=""
           while IFS=$'\t' read -r cycle_pr cycle_marker cycle_str; do
             [ -n "$cycle_pr" ] || continue
+            cycle_members_csv="${cycle_members_csv:+${cycle_members_csv},}${cycle_pr}"
             if [ "${pr_is_draft[$cycle_pr]:-false}" != "true" ]; then
               echo "Converting cycle member PR #${cycle_pr} to Draft (${cycle_str})..."
               gh pr ready --undo "$cycle_pr" --repo "$REPO" >/dev/null 2>&1 || true
@@ -211,6 +197,41 @@ jobs:
               marker = "<!-- blocker-cycle:" + "-".join(str(n) for n in members) + " -->"
               cycle_str = " -> ".join(f"#{n}" for n in cycle)
               print(f"{pr_str}\t{marker}\t{cycle_str}")
+          ')
+
+          # Determine upfront whether base-branch gate files changed
+          gate_change_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+            --has-gate-change \
+            --gate-base "$BEFORE_SHA" \
+            --gate-head "$TARGET_SHA")
+          has_gate_change=$(printf '%s' "$gate_change_json" | python3 -c 'import json, sys; print("true" if json.load(sys.stdin)["has_gate_change"] else "false")')
+
+          # Fetch git refs ONLY for PRs that pass GraphQL eligibility/blocker filtering
+          fetch_candidates_json=$(PRS_JSON="$prs_json" OPEN_BLOCKERS_JSON="$open_blockers_json" HAS_GATE_CHANGE="$has_gate_change" DOMINO_MODE="$DOMINO_MODE" CYCLE_MEMBERS_CSV="$cycle_members_csv" python3 -c '
+          import json, os
+          cycle_raw = os.environ.get("CYCLE_MEMBERS_CSV", "")
+          cycle_members = [int(x) for x in cycle_raw.split(",") if x.strip().isdigit()]
+          payload = {
+              "prs": json.loads(os.environ["PRS_JSON"]),
+              "open_blockers_by_pr": json.loads(os.environ["OPEN_BLOCKERS_JSON"]),
+              "has_gate_change": os.environ.get("HAS_GATE_CHANGE") == "true",
+              "domino_mode": os.environ.get("DOMINO_MODE") == "true",
+              "cycle_member_prs": cycle_members,
+          }
+          print(json.dumps(payload))
+          ' | python3 .fermix-control-plane/scripts/pr_refresh_policy.py --select-fetch-candidates)
+
+          behind_prs_csv=""
+          while IFS= read -r cand_pr; do
+            [ -n "$cand_pr" ] || continue
+            fetch_pr_ref "$cand_pr" "${pr_head_ref[$cand_pr]}" "${pr_head_oid[$cand_pr]}"
+            if [ "${pr_is_behind[$cand_pr]:-}" = "true" ]; then
+              behind_prs_csv="${behind_prs_csv:+${behind_prs_csv},}${cand_pr}"
+            fi
+          done < <(printf '%s' "$fetch_candidates_json" | python3 -c '
+          import json, sys
+          for n in json.load(sys.stdin):
+              print(n)
           ')
 
           declare -A domino_selected=()
@@ -242,31 +263,54 @@ jobs:
           marker="<!-- gate-refresh:${short_sha} -->"
 
           for row in "${open_prs[@]}"; do
-            IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable <<< "$row"
+            IFS=$'\t' read -r pr_num head_ref head_oid _orig_draft mergeable <<< "$row"
+            is_draft="${pr_is_draft[$pr_num]:-false}"
             blockers="${open_blockers_csv[$pr_num]:-}"
             if [ -n "$blockers" ]; then
               echo "PR #${pr_num} (${head_ref}) skipped (blocked-by-open-ref: #${blockers//,/, #})."
               continue
             fi
 
+            if [ "$is_draft" = "true" ]; then
+              echo "PR #${pr_num} (${head_ref}) skipped (draft-pr)."
+              continue
+            fi
+
+            if [ "${mergeable^^}" = "CONFLICTING" ]; then
+              echo "PR #${pr_num} (${head_ref}) skipped (merge-conflict)."
+              continue
+            fi
+
+            is_domino="${domino_selected[$pr_num]:-false}"
+            if [ "$has_gate_change" != "true" ] && [ "$is_domino" != "true" ]; then
+              echo "PR #${pr_num} (${head_ref}) skipped (no-gate-change)."
+              continue
+            fi
+
+            # Lazily fetch the selected candidate if not already fetched above
+            fetch_pr_ref "$pr_num" "$head_ref" "$head_oid"
+
             if [ "${pr_is_behind[$pr_num]:-}" = "false" ] || git merge-base --is-ancestor "$TARGET_SHA" "$head_oid" 2>/dev/null; then
               echo "PR #${pr_num} (${head_ref}) already includes ${short_sha}; skipping."
               continue
             fi
 
-            decision_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
-              --should-refresh \
-              --gate-base "$BEFORE_SHA" \
-              --gate-head "$TARGET_SHA" \
-              --base-ref "$TARGET_SHA" \
-              --pr-head "$head_oid" \
-              --draft "$is_draft" \
-              --mergeable "$mergeable" \
-              --open-blockers "$blockers")
-
-            should_refresh=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print("true" if json.load(sys.stdin)["should_refresh"] else "false")')
-            reason=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["reason"])')
-            is_domino="${domino_selected[$pr_num]:-false}"
+            if [ "$has_gate_change" = "true" ]; then
+              decision_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+                --should-refresh \
+                --gate-base "$BEFORE_SHA" \
+                --gate-head "$TARGET_SHA" \
+                --base-ref "$TARGET_SHA" \
+                --pr-head "$head_oid" \
+                --draft "$is_draft" \
+                --mergeable "$mergeable" \
+                --open-blockers "$blockers")
+              should_refresh=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print("true" if json.load(sys.stdin)["should_refresh"] else "false")')
+              reason=$(printf '%s' "$decision_json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["reason"])')
+            else
+              should_refresh="false"
+              reason="no-gate-change"
+            fi
 
             if [ "$should_refresh" != "true" ] && [ "$is_domino" != "true" ]; then
               echo "PR #${pr_num} (${head_ref}) skipped (${reason})."
