@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Minimal-TCB auto-merge eligibility policy for fermix-lang repositories.
+"""Minimal-TCB auto-merge eligibility & revocation policy for fermix-lang repositories.
 
-Determines whether a pull request is safe to opt into GitHub auto-merge
-(`--auto --squash`) without manual intervention, preserving required status
-checks and human review gates.
+Determines whether a pull request should opt into GitHub auto-merge
+(`--auto --squash`), have an existing auto-merge revoked (`--disable-auto`)
+when blocking conditions appear after opening, or take no action.
 
 Zero external runtime dependencies (Python 3.11+ standard library only).
 """
@@ -14,7 +14,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pr_refresh_policy import extract_blocked_by_refs
 
@@ -32,10 +32,18 @@ BLOCKING_LABELS: frozenset[str] = frozenset(
     }
 )
 
+BLOCKED_BRANCH_PREFIXES: tuple[str, ...] = (
+    "exp/",
+    "wip/",
+)
+
+AutoMergeAction = Literal["enable", "disable", "noop"]
+
 
 @dataclass(frozen=True)
 class AutoMergeDecision:
     eligible: bool
+    action: AutoMergeAction
     reason: str
     blocking_labels: tuple[str, ...]
     open_blockers: tuple[int, ...]
@@ -49,18 +57,15 @@ def evaluate_auto_merge(
     labels: list[str] | tuple[str, ...],
     open_blockers: list[int] | tuple[int, ...] = (),
     mergeable_state: str = "",
+    head_ref_name: str = "",
 ) -> AutoMergeDecision:
-    """Evaluate whether a PR should have GitHub auto-merge enabled."""
-    if auto_merge_enabled:
-        return AutoMergeDecision(
-            eligible=False,
-            reason="auto-merge already enabled",
-            blocking_labels=(),
-            open_blockers=(),
-        )
+    """Evaluate whether a PR should enable, disable, or leave auto-merge unchanged."""
+    block_action: AutoMergeAction = "disable" if auto_merge_enabled else "noop"
+
     if is_draft:
         return AutoMergeDecision(
             eligible=False,
+            action=block_action,
             reason="draft PR",
             blocking_labels=(),
             open_blockers=(),
@@ -68,13 +73,27 @@ def evaluate_auto_merge(
     if is_cross_repository:
         return AutoMergeDecision(
             eligible=False,
+            action=block_action,
             reason="cross-repository fork PR",
             blocking_labels=(),
             open_blockers=(),
         )
+
+    normalized_branch = head_ref_name.strip().lower()
+    for prefix in BLOCKED_BRANCH_PREFIXES:
+        if normalized_branch.startswith(prefix):
+            return AutoMergeDecision(
+                eligible=False,
+                action=block_action,
+                reason=f"blocked experimental branch prefix: {prefix}",
+                blocking_labels=(),
+                open_blockers=(),
+            )
+
     if mergeable_state.upper() == "CONFLICTING":
         return AutoMergeDecision(
             eligible=False,
+            action=block_action,
             reason="PR has merge conflicts",
             blocking_labels=(),
             open_blockers=(),
@@ -85,6 +104,7 @@ def evaluate_auto_merge(
     if hit_labels:
         return AutoMergeDecision(
             eligible=False,
+            action=block_action,
             reason=f"blocked by label(s): {', '.join(hit_labels)}",
             blocking_labels=hit_labels,
             open_blockers=(),
@@ -95,13 +115,24 @@ def evaluate_auto_merge(
         refs = ", ".join(f"#{b}" for b in unique_blockers)
         return AutoMergeDecision(
             eligible=False,
+            action=block_action,
             reason=f"blocked by open issue/PR ref(s): {refs}",
             blocking_labels=(),
             open_blockers=unique_blockers,
         )
 
+    if auto_merge_enabled:
+        return AutoMergeDecision(
+            eligible=False,
+            action="noop",
+            reason="auto-merge already enabled",
+            blocking_labels=(),
+            open_blockers=(),
+        )
+
     return AutoMergeDecision(
         eligible=True,
+        action="enable",
         reason="same-repo non-draft PR with no blocking labels or open blockers",
         blocking_labels=(),
         open_blockers=(),
@@ -151,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         labels=labels,
         open_blockers=open_blockers,
         mergeable_state=str(pr.get("mergeable") or ""),
+        head_ref_name=str(pr.get("headRefName") or ""),
     )
     print(json.dumps(asdict(decision), sort_keys=True))
     return 0
