@@ -41,6 +41,14 @@ flowchart LR
   O -- "反向驱动裸机能力演进" --> C
 ```
 
+## 实战战果 · 移植中捕获的上游缺陷
+
+将久经考验的经典 C 基础设施 1:1 移植到 Fermix 时，隐式哨兵字节与指针算术假设会被强制显式化为边界检查：
+
+| 上游项目 | 已合入修复 | 缺陷摘要 | 触发暴露的机制 |
+| --- | --- | --- | --- |
+| [`ibireme/yyjson`](https://github.com/ibireme/yyjson) | [PR #339](https://github.com/ibireme/yyjson/pull/339) | 开启 `YYJSON_DISABLE_UTF8_VALIDATION` 时，`read_str_opt()` 的 `skip_utf8` 在 `yyjson_incr_read()` 跨块截断多字节 UTF-8 场景下会一步跨过块尾 `'\0'` 哨兵并越界读取 `len` 之后内存。 | 强制显式切片边界检查，不依赖隐式末尾 NUL 哨兵假设。 |
+
 ## 核心仓库与架构
 
 借鉴 GNU 将编译器、形式化证明、用户态软件与操作系统内核严格解耦的架构哲学，我们按职责拆分为四个独立核心业务仓库（`fermix` / `fermix-formal` / `fermix-wheels` / `fermix-os`），通过版本化的 `TOOLCHAIN.toml` 契约解耦集成、零跨仓胶水脚本，并由 `.github` 控制面统一承载组织治理与信号聚合：
