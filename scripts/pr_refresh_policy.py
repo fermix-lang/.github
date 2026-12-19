@@ -21,12 +21,14 @@ Zero external runtime dependencies.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 GATE_SCOPE_ORDER: tuple[str, ...] = ("all", "docs", "code")
@@ -49,6 +51,7 @@ query($owner: String!, $name: String!, $baseRefName: String!, $endCursor: String
       }
       nodes {
         number
+        title
         headRefName
         headRefOid
         isCrossRepository
@@ -62,6 +65,11 @@ query($owner: String!, $name: String!, $baseRefName: String!, $endCursor: String
         labels(first: 100) {
           nodes {
             name
+          }
+        }
+        files(first: 100) {
+          nodes {
+            path
           }
         }
         commits(last: 1) {
@@ -113,6 +121,39 @@ BLOCKING_LABELS: frozenset[str] = frozenset(
     }
 )
 
+# Synced 5-condition seed-refresh exemption mirrored from auto_merge_policy.py
+SEED_REFRESH_LABEL = "seed-refresh"
+SEED_REFRESH_TITLE_PREFIX = "chore(seed):"
+SEED_REFRESH_FILE = "bootstrap/seed/fermix1.c"
+SEED_REFRESH_EXEMPT_LABELS: frozenset[str] = frozenset(
+    {
+        "review:deep",
+        "impact:abi",
+        "impact:seed",
+        "seed-break-glass",
+    }
+)
+HARD_BLOCKING_LABELS: frozenset[str] = BLOCKING_LABELS - SEED_REFRESH_EXEMPT_LABELS
+
+ROOT_COUPLING_PATTERNS: tuple[str, ...] = (
+    ".github/**",
+    "CODEOWNERS",
+    "pyproject.toml",
+    "uv.lock",
+    "TOOLCHAIN.toml",
+    "SPEC.md",
+    "docs/abi.md",
+    "bootstrap/**",
+    "runtime/**",
+    "std/**",
+)
+DEFAULT_LEAF_LANES: frozenset[str] = frozenset({"tools_and_editor", "docs", "examples"})
+TIER_PRIORITY: dict[str, int] = {
+    "docs_only": 0,
+    "leaf": 1,
+    "root": 2,
+}
+
 FAILING_CHECK_CONCLUSIONS: frozenset[str] = frozenset(
     {
         "FAILURE",
@@ -128,6 +169,23 @@ FAILING_STATUS_STATES: frozenset[str] = frozenset(
     {
         "FAILURE",
         "ERROR",
+    }
+)
+
+ACTIVE_CHECK_STATUSES: frozenset[str] = frozenset(
+    {
+        "IN_PROGRESS",
+        "QUEUED",
+        "PENDING",
+        "WAITING",
+        "REQUESTED",
+    }
+)
+
+ACTIVE_STATUS_STATES: frozenset[str] = frozenset(
+    {
+        "PENDING",
+        "EXPECTED",
     }
 )
 
@@ -186,6 +244,14 @@ class RefreshDecision:
     pr_category: str
     matched_scopes: tuple[str, ...]
     gate_files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DominoSelection:
+    selected: tuple[int, ...]
+    reason: str
+    tiers: dict[int, str]
+    lanes: dict[int, tuple[str, ...]]
 
 
 def _split_repo(repo: str) -> tuple[str, str]:
@@ -286,9 +352,26 @@ def normalize_graphql_pr(node: Mapping[str, Any]) -> dict[str, Any]:
             elif isinstance(item, str) and item.strip():
                 labels_list.append({"name": item.strip()})
 
+    raw_files = node.get("files")
+    changed_files: list[str] = []
+    file_nodes: Any = None
+    if isinstance(raw_files, Mapping):
+        file_nodes = raw_files.get("nodes")
+    elif isinstance(raw_files, Sequence) and not isinstance(raw_files, str | bytes):
+        file_nodes = raw_files
+    if isinstance(file_nodes, Sequence) and not isinstance(file_nodes, str | bytes):
+        for entry in file_nodes:
+            if isinstance(entry, Mapping):
+                path = str(entry.get("path") or "").strip()
+                if path:
+                    changed_files.append(path)
+            elif isinstance(entry, str) and entry.strip():
+                changed_files.append(entry.strip())
+
     auto_merge_req = node.get("autoMergeRequest")
-    return {
+    result: dict[str, Any] = {
         "number": node.get("number"),
+        "title": str(node.get("title") or ""),
         "headRefName": str(node.get("headRefName") or ""),
         "headRefOid": str(node.get("headRefOid") or ""),
         "isCrossRepository": bool(node.get("isCrossRepository")),
@@ -300,6 +383,9 @@ def normalize_graphql_pr(node: Mapping[str, Any]) -> dict[str, Any]:
         "labels": labels_list,
         "statusCheckRollup": _extract_graphql_status_rollup(node),
     }
+    if file_nodes is not None:
+        result["changed_files"] = changed_files
+    return result
 
 
 def fetch_open_prs_graphql(
@@ -655,6 +741,247 @@ def _has_failing_status_check(pr: Mapping[str, Any]) -> bool:
     return False
 
 
+def _has_active_status_check(pr: Mapping[str, Any]) -> bool:
+    """Return True if `statusCheckRollup` has active checks and zero failing checks.
+
+    A PR with any failing check is never treated as active (head-failure failover).
+    """
+    if _has_failing_status_check(pr):
+        return False
+    rollup = pr.get("statusCheckRollup")
+    if rollup is None:
+        rollup = pr.get("status_check_rollup")
+    if isinstance(rollup, Mapping):
+        if str(rollup.get("state") or "").strip().upper() in ACTIVE_STATUS_STATES:
+            return True
+        contexts = rollup.get("contexts")
+        if isinstance(contexts, Mapping) and isinstance(contexts.get("nodes"), Sequence):
+            rollup = contexts["nodes"]
+        elif isinstance(rollup.get("nodes"), Sequence):
+            rollup = rollup["nodes"]
+        else:
+            return False
+    if not isinstance(rollup, Sequence) or isinstance(rollup, str | bytes):
+        return False
+    for item in rollup:
+        if not isinstance(item, Mapping):
+            continue
+        status = str(item.get("status") or "").strip().upper()
+        if status in ACTIVE_CHECK_STATUSES:
+            return True
+        state = str(item.get("state") or "").strip().upper()
+        if state in ACTIVE_STATUS_STATES:
+            return True
+    return False
+
+
+def _normalize_repo_path(path: str) -> str:
+    clean = path.strip().replace("\\", "/")
+    while clean.startswith("./"):
+        clean = clean[2:]
+    return clean
+
+
+def _glob_matches(path: str, pattern: str) -> bool:
+    """Match a normalized repo-relative path against a ci-routes glob pattern."""
+    norm_path = _normalize_repo_path(path)
+    norm_pat = _normalize_repo_path(pattern)
+    if not norm_path or not norm_pat:
+        return False
+    if norm_pat.endswith("/**"):
+        prefix = norm_pat[:-3]
+        return norm_path == prefix or norm_path.startswith(prefix + "/")
+    if "/**" in norm_pat or "**/" in norm_pat:
+        escaped = re.escape(norm_pat)
+        escaped = escaped.replace(r"\*\*/", "(?:.*/)?")
+        escaped = escaped.replace(r"/\*\*", "(?:/.*)?")
+        escaped = escaped.replace(r"\*", "[^/]*")
+        escaped = escaped.replace(r"\?", "[^/]")
+        return re.fullmatch(escaped, norm_path) is not None
+    return fnmatch.fnmatchcase(norm_path, norm_pat)
+
+
+def load_ci_routes(routes_path: str | Path = ".github/ci-routes.json") -> dict[str, Any] | None:
+    """Load caller repository's `.github/ci-routes.json`, failing closed to None."""
+    path = Path(routes_path)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    lanes = data.get("lanes")
+    if lanes is not None and not isinstance(lanes, dict):
+        return None
+    return data
+
+
+def _extract_pr_changed_files(
+    pr: Mapping[str, Any],
+    pr_num: int,
+    changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
+) -> tuple[str, ...] | None:
+    """Resolve normalized changed file paths for a PR, or None if unavailable."""
+    raw: Any = None
+    if changed_files_by_pr is not None and pr_num in changed_files_by_pr:
+        raw = changed_files_by_pr[pr_num]
+    elif "changed_files" in pr and pr["changed_files"] is not None:
+        raw = pr["changed_files"]
+    elif "files" in pr and pr["files"] is not None:
+        files_val = pr["files"]
+        if isinstance(files_val, Mapping) and isinstance(files_val.get("nodes"), Sequence):
+            raw = files_val["nodes"]
+        else:
+            raw = files_val
+    if raw is None or isinstance(raw, str | bytes):
+        return None
+    if not isinstance(raw, Sequence | set | frozenset):
+        return None
+    cleaned: set[str] = set()
+    for item in raw:
+        if isinstance(item, Mapping):
+            candidate = _normalize_repo_path(str(item.get("path") or ""))
+        elif isinstance(item, str):
+            candidate = _normalize_repo_path(item)
+        else:
+            continue
+        if candidate:
+            cleaned.add(candidate)
+    return tuple(sorted(cleaned))
+
+
+def is_seed_refresh_exempt_pr(
+    pr: Mapping[str, Any],
+    changed_files: Sequence[str] | set[str] | None = None,
+) -> bool:
+    """Return True if a PR satisfies the 5-condition seed-refresh exemption for Domino.
+
+    Mirrors `auto_merge_policy.py`:
+    1. Same-repository, non-draft PR.
+    2. Carries `seed-refresh` label.
+    3. Title starts with `chore(seed):`.
+    4. Changed files are strictly `bootstrap/seed/fermix1.c` (fails closed if missing).
+    5. Carries zero hard-blocking labels (`do-not-merge`, `status:blocked`,
+       `human:architecture`, `stage0-break-glass`, `impact:tcb`).
+    """
+    if bool(pr.get("isDraft") or pr.get("is_draft")):
+        return False
+    if bool(pr.get("isCrossRepository") or pr.get("is_cross_repository")):
+        return False
+    labels = _extract_pr_labels(pr)
+    if SEED_REFRESH_LABEL not in labels:
+        return False
+    if labels & HARD_BLOCKING_LABELS:
+        return False
+    title = str(pr.get("title") or "").strip().lower()
+    if not title.startswith(SEED_REFRESH_TITLE_PREFIX):
+        return False
+
+    if changed_files is None:
+        raw_num = pr.get("number")
+        pr_num = raw_num if isinstance(raw_num, int) and not isinstance(raw_num, bool) else 0
+        resolved_files = _extract_pr_changed_files(pr, pr_num)
+    else:
+        resolved_files = tuple(
+            sorted(
+                {
+                    _normalize_repo_path(f)
+                    for f in changed_files
+                    if f and _normalize_repo_path(f)
+                }
+            )
+        )
+    if resolved_files is None:
+        return False
+    return set(resolved_files) == {SEED_REFRESH_FILE}
+
+
+def _effective_blocking_labels(
+    pr: Mapping[str, Any],
+    changed_files: Sequence[str] | set[str] | None = None,
+) -> set[str]:
+    """Return effective blocking labels after applying the 5-condition seed-refresh exemption."""
+    hit = _extract_pr_labels(pr) & BLOCKING_LABELS
+    if hit and is_seed_refresh_exempt_pr(pr, changed_files=changed_files):
+        return hit - SEED_REFRESH_EXEMPT_LABELS
+    return hit
+
+
+def classify_pr_tier_and_lanes(
+    changed_files: Sequence[str] | set[str] | None,
+    ci_routes: Mapping[str, Any] | None,
+) -> tuple[str, tuple[str, ...]]:
+    """Classify a PR into `docs_only`, `leaf`, or `root` and compute triggered non-always lanes.
+
+    Fails closed to `("root", ())` when routes or changed files are missing/empty.
+    """
+    if ci_routes is None or not isinstance(ci_routes, Mapping) or changed_files is None:
+        return ("root", ())
+
+    clean_files = sorted(
+        {_normalize_repo_path(f) for f in changed_files if f and _normalize_repo_path(f)}
+    )
+    if not clean_files:
+        return ("root", ())
+
+    raw_always_full = ci_routes.get("always_full_paths")
+    always_full_patterns: tuple[str, ...] = (
+        tuple(str(p) for p in raw_always_full if isinstance(p, str) and p.strip())
+        if isinstance(raw_always_full, Sequence) and not isinstance(raw_always_full, str | bytes)
+        else ()
+    )
+    raw_docs_patterns = ci_routes.get("docs_only_patterns")
+    docs_patterns: tuple[str, ...] = (
+        tuple(str(p) for p in raw_docs_patterns if isinstance(p, str) and p.strip())
+        if isinstance(raw_docs_patterns, Sequence)
+        and not isinstance(raw_docs_patterns, str | bytes)
+        else ()
+    )
+    raw_lanes = ci_routes.get("lanes")
+    lanes_map: Mapping[str, Any] = raw_lanes if isinstance(raw_lanes, Mapping) else {}
+
+    triggered_lanes: list[str] = []
+    for lane_name, lane_cfg in lanes_map.items():
+        if not isinstance(lane_cfg, Mapping) or bool(lane_cfg.get("always")):
+            continue
+        raw_patterns = lane_cfg.get("patterns")
+        if not isinstance(raw_patterns, Sequence) or isinstance(raw_patterns, str | bytes):
+            continue
+        patterns = [str(p) for p in raw_patterns if isinstance(p, str) and p.strip()]
+        if any(_glob_matches(f, pat) for f in clean_files for pat in patterns):
+            triggered_lanes.append(str(lane_name))
+    sorted_lanes = tuple(sorted(set(triggered_lanes)))
+
+    if any(_glob_matches(f, pat) for f in clean_files for pat in always_full_patterns):
+        return ("root", sorted_lanes)
+
+    if docs_patterns and all(
+        any(_glob_matches(f, pat) for pat in docs_patterns) for f in clean_files
+    ):
+        return ("docs_only", sorted_lanes)
+
+    if any(_glob_matches(f, pat) for f in clean_files for pat in ROOT_COUPLING_PATTERNS):
+        return ("root", sorted_lanes)
+
+    if not sorted_lanes:
+        return ("root", ())
+
+    for lane_name in sorted_lanes:
+        lane_cfg = lanes_map.get(lane_name)
+        if not isinstance(lane_cfg, Mapping):
+            return ("root", sorted_lanes)
+        raw_tier = lane_cfg.get("tier")
+        if raw_tier is not None and str(raw_tier).strip():
+            if str(raw_tier).strip().lower() != "leaf":
+                return ("root", sorted_lanes)
+        elif lane_name not in DEFAULT_LEAF_LANES:
+            return ("root", sorted_lanes)
+
+    return ("leaf", sorted_lanes)
+
+
 def select_git_fetch_candidates(
     prs: Sequence[Mapping[str, Any]],
     open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
@@ -662,6 +989,7 @@ def select_git_fetch_candidates(
     has_gate_change: bool = False,
     domino_mode: bool = True,
     cycle_member_prs: Sequence[int] | set[int] = (),
+    changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
 ) -> tuple[int, ...]:
     """Select the minimal set of open PRs that require `git fetch` prior to Domino selection.
 
@@ -710,7 +1038,8 @@ def select_git_fetch_candidates(
         # No gate change: only Domino-eligible UNKNOWN/"" PRs need pre-selection git fetch.
         if merge_state == "DIRTY":
             continue
-        if _extract_pr_labels(pr) & BLOCKING_LABELS:
+        pr_files = _extract_pr_changed_files(pr, raw_num, changed_files_by_pr)
+        if _effective_blocking_labels(pr, changed_files=pr_files):
             continue
         if merge_state == "UNSTABLE" or _has_failing_status_check(pr):
             continue
@@ -720,24 +1049,31 @@ def select_git_fetch_candidates(
     return tuple(sorted(set(candidates)))
 
 
-def select_domino_refresh_targets(
+def select_domino_plan(
     prs: Sequence[Mapping[str, Any]],
     open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
     max_domino_refreshes: int = 1,
     behind_prs: Sequence[int] | set[int] | None = None,
-) -> tuple[int, ...]:
-    """Select at most `max_domino_refreshes` eligible BEHIND PRs in deterministic Domino order.
+    *,
+    ci_routes: Mapping[str, Any] | None = None,
+    changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
+    max_leaf_batch: int | None = None,
+    leaf_batch_mode: bool = False,
+) -> DominoSelection:
+    """Select next Domino refresh target(s) with lane priority, failover, and leaf batching.
 
-    Skips Draft PRs, cross-repo PRs, `CONFLICTING` / `DIRTY` PRs, any PR with >=1
-    still-open blocker ref, PRs carrying blocking labels, and PRs with `UNSTABLE`
-    merge state or failing/errored `statusCheckRollup` entries. Accepts PRs with
-    `mergeStateStatus == "BEHIND"` or `mergeStateStatus in {"UNKNOWN", ""}` when
-    confirmed behind via `behind_prs` or `pr["is_behind"]`. Among remaining eligible
-    PRs, prioritizes `auto_merge=True` (or non-empty `autoMergeRequest`), then lowest
-    PR number (oldest first).
+    1. Applies the 5-condition `seed-refresh` exemption before skipping blocking labels.
+    2. Checks up-to-date eligible open PRs: if any Root PR has active checks (and zero
+       failing checks), returns `selected=()` with `reason="root-in-flight"`. Failed
+       up-to-date PRs do NOT block advancement (head-failure failover).
+    3. Sorts eligible `BEHIND` PRs by `(tier_rank, not auto_merge, pr_number)` so
+       `docs_only` (0) and `leaf` (1) drain before `root` (2).
+    4. When `leaf_batch_mode` is True (or `max_leaf_batch > 1`) and the top candidate is
+       `docs_only` or `leaf`, greedily selects up to `max_leaf_batch` pairwise
+       file-disjoint AND lane-disjoint Leaf/Docs PRs. Root PRs remain `batch_size = 1`.
     """
     if max_domino_refreshes <= 0:
-        return ()
+        return DominoSelection(selected=(), reason="disabled", tiers={}, lanes={})
 
     blockers_map = open_blockers_by_pr or {}
     behind_set: set[int] = {
@@ -745,7 +1081,10 @@ def select_domino_refresh_targets(
         for n in (behind_prs or ())
         if isinstance(n, int) and not isinstance(n, bool) and n > 0
     }
-    candidates: list[tuple[bool, int]] = []
+    tiers_map: dict[int, str] = {}
+    lanes_map: dict[int, tuple[str, ...]] = {}
+    files_map: dict[int, frozenset[str]] = {}
+    behind_candidates: list[tuple[int, bool, int]] = []
 
     for pr in prs:
         raw_num = pr.get("number")
@@ -765,20 +1104,120 @@ def select_domino_refresh_targets(
             continue
         if blockers_map.get(raw_num):
             continue
-        if _extract_pr_labels(pr) & BLOCKING_LABELS:
+
+        pr_files = _extract_pr_changed_files(pr, raw_num, changed_files_by_pr)
+        if _effective_blocking_labels(pr, changed_files=pr_files):
             continue
         if merge_state == "UNSTABLE" or _has_failing_status_check(pr):
             continue
 
+        tier, lanes = classify_pr_tier_and_lanes(pr_files, ci_routes)
+        tiers_map[raw_num] = tier
+        lanes_map[raw_num] = lanes
+        files_map[raw_num] = frozenset(pr_files or ())
+
         is_git_behind = raw_num in behind_set or bool(pr.get("is_behind"))
-        if merge_state != "BEHIND" and not (merge_state in {"UNKNOWN", ""} and is_git_behind):
+        is_explicitly_up_to_date = (
+            merge_state not in {"BEHIND", "UNKNOWN", ""}
+            or pr.get("is_behind") is False
+        )
+        is_behind = merge_state == "BEHIND" or (merge_state in {"UNKNOWN", ""} and is_git_behind)
+        if not is_behind:
+            # In-flight Root protection: pause Domino if an up-to-date eligible Root PR
+            # has active checks and zero failures.
+            if is_explicitly_up_to_date and tier == "root" and _has_active_status_check(pr):
+                return DominoSelection(
+                    selected=(),
+                    reason="root-in-flight",
+                    tiers=tiers_map,
+                    lanes=lanes_map,
+                )
             continue
 
         auto_merge = bool(pr.get("auto_merge") or pr.get("autoMergeRequest"))
-        candidates.append((not auto_merge, raw_num))
+        behind_candidates.append((TIER_PRIORITY.get(tier, 2), not auto_merge, raw_num))
 
-    candidates.sort()
-    return tuple(pr_num for _, pr_num in candidates[:max_domino_refreshes])
+    if not behind_candidates:
+        return DominoSelection(
+            selected=(),
+            reason="no-eligible-behind",
+            tiers=tiers_map,
+            lanes=lanes_map,
+        )
+
+    behind_candidates.sort()
+    use_leaf_batch = leaf_batch_mode or (max_leaf_batch is not None and max_leaf_batch > 1)
+    if not use_leaf_batch:
+        selected = tuple(pr_num for _, _, pr_num in behind_candidates[:max_domino_refreshes])
+        top_tier = tiers_map.get(selected[0], "root")
+        reason = f"{top_tier}-single" if len(selected) == 1 else "domino-batch"
+        return DominoSelection(selected=selected, reason=reason, tiers=tiers_map, lanes=lanes_map)
+
+    top_pr = behind_candidates[0][2]
+    top_tier = tiers_map.get(top_pr, "root")
+    if top_tier == "root":
+        return DominoSelection(
+            selected=(top_pr,),
+            reason="root-single",
+            tiers=tiers_map,
+            lanes=lanes_map,
+        )
+
+    batch_limit = max(1, max_leaf_batch if max_leaf_batch is not None else max_domino_refreshes)
+    selected_list: list[int] = []
+    used_files: set[str] = set()
+    used_lanes: set[str] = set()
+
+    for _, _, pr_num in behind_candidates:
+        tier = tiers_map.get(pr_num, "root")
+        if tier == "root":
+            continue
+        pr_file_set = files_map.get(pr_num, frozenset())
+        pr_lane_set = set(lanes_map.get(pr_num, ()))
+        if pr_file_set & used_files:
+            continue
+        if pr_lane_set & used_lanes:
+            continue
+        selected_list.append(pr_num)
+        used_files.update(pr_file_set)
+        used_lanes.update(pr_lane_set)
+        if len(selected_list) >= batch_limit:
+            break
+
+    reason = "leaf-batch" if len(selected_list) > 1 else f"{top_tier}-single"
+    return DominoSelection(
+        selected=tuple(selected_list),
+        reason=reason,
+        tiers=tiers_map,
+        lanes=lanes_map,
+    )
+
+
+def select_domino_refresh_targets(
+    prs: Sequence[Mapping[str, Any]],
+    open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
+    max_domino_refreshes: int = 1,
+    behind_prs: Sequence[int] | set[int] | None = None,
+    *,
+    ci_routes: Mapping[str, Any] | None = None,
+    changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
+    max_leaf_batch: int | None = None,
+    leaf_batch_mode: bool = False,
+) -> tuple[int, ...]:
+    """Select at most `max_domino_refreshes` eligible BEHIND PRs in deterministic Domino order.
+
+    Backward-compatible wrapper around `select_domino_plan`.
+    """
+    return select_domino_plan(
+        prs,
+        open_blockers_by_pr=open_blockers_by_pr,
+        max_domino_refreshes=max_domino_refreshes,
+        behind_prs=behind_prs,
+        ci_routes=ci_routes,
+        changed_files_by_pr=changed_files_by_pr,
+        max_leaf_batch=max_leaf_batch,
+        leaf_batch_mode=leaf_batch_mode,
+    ).selected
 
 
 def scope_for_gate_file(file_path: str) -> str | None:
@@ -988,6 +1427,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mergeable", default="MERGEABLE")
     parser.add_argument("--open-blockers", default="")
     parser.add_argument("--max-domino-refreshes", type=int, default=1)
+    parser.add_argument("--ci-routes", default="")
+    parser.add_argument("--max-leaf-batch", type=int, default=None)
+    parser.add_argument("--leaf-batch-mode", action="store_true")
+    parser.add_argument("--with-reason", action="store_true")
     args = parser.parse_args(argv)
 
     if args.fetch_open_prs:
@@ -1087,13 +1530,55 @@ def main(argv: list[str] | None = None) -> int:
             if isinstance(payload, dict) and "max_domino_refreshes" in payload
             else args.max_domino_refreshes
         )
-        selected = select_domino_refresh_targets(
+        ci_routes: dict[str, Any] | None = None
+        if isinstance(payload, dict) and isinstance(payload.get("ci_routes"), dict):
+            ci_routes = payload["ci_routes"]
+        elif args.ci_routes:
+            ci_routes = load_ci_routes(args.ci_routes)
+
+        changed_files_by_pr: dict[int, list[str]] | None = None
+        raw_changed = payload.get("changed_files_by_pr") if isinstance(payload, dict) else None
+        if isinstance(raw_changed, dict):
+            changed_files_by_pr = {}
+            for k, v in raw_changed.items():
+                if str(k).isdigit() and isinstance(v, list):
+                    changed_files_by_pr[int(k)] = [str(f) for f in v if isinstance(f, str)]
+
+        max_leaf_batch: int | None = (
+            int(payload["max_leaf_batch"])
+            if isinstance(payload, dict) and payload.get("max_leaf_batch") is not None
+            else args.max_leaf_batch
+        )
+        leaf_batch_mode = bool(
+            (isinstance(payload, dict) and payload.get("leaf_batch_mode")) or args.leaf_batch_mode
+        )
+        with_reason = bool(
+            (isinstance(payload, dict) and payload.get("with_reason")) or args.with_reason
+        )
+
+        plan = select_domino_plan(
             prs if isinstance(prs, list) else [],
             open_blockers_by_pr=open_blockers_by_pr,
             max_domino_refreshes=limit,
             behind_prs=behind_prs,
+            ci_routes=ci_routes,
+            changed_files_by_pr=changed_files_by_pr,
+            max_leaf_batch=max_leaf_batch,
+            leaf_batch_mode=leaf_batch_mode,
         )
-        print(json.dumps(list(selected)))
+        if with_reason:
+            print(
+                json.dumps(
+                    {
+                        "selected": list(plan.selected),
+                        "reason": plan.reason,
+                        "tiers": {str(k): v for k, v in plan.tiers.items()},
+                        "lanes": {str(k): list(v) for k, v in plan.lanes.items()},
+                    }
+                )
+            )
+        else:
+            print(json.dumps(list(plan.selected)))
         return 0
 
     if not args.should_refresh:
