@@ -11,9 +11,12 @@ Zero external runtime dependencies (Python 3.11+ standard library only).
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
+import re
 import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from pr_refresh_policy import extract_blocked_by_refs
@@ -54,6 +57,36 @@ TRUSTED_SEED_REFRESH_ACTORS: frozenset[str] = frozenset(
         "github-actions[bot]",
         "app/github-actions",
     }
+)
+
+CONTROL_PLANE_PROTECTED_EXACT_PATHS: frozenset[str] = frozenset(
+    {
+        "CODEOWNERS",
+        "pyproject.toml",
+        "uv.lock",
+    }
+)
+CONTROL_PLANE_PROTECTED_PREFIXES: tuple[str, ...] = (
+    ".github/workflows/",
+    "scripts/",
+)
+CONTROL_PLANE_SAFE_EXACT_PATHS: frozenset[str] = frozenset(
+    {
+        "PULL_REQUEST_TEMPLATE.md",
+        "CONTRIBUTING.md",
+        "SUPPORT.md",
+        "CODE_OF_CONDUCT.md",
+        "FUNDING.yml",
+    }
+)
+CONTROL_PLANE_SAFE_PREFIXES: tuple[str, ...] = (
+    "docs/",
+    "profile/",
+)
+CONTROL_PLANE_SAFE_TESTS_PREFIX = "tests/"
+
+_REMOVED_TEST_OR_ASSERT_RE = re.compile(
+    r"^(?:async\s+)?def\s+test_\w*\b|^assert\b|^self\.assert\w*\s*\("
 )
 
 AutoMergeAction = Literal["enable", "disable", "noop"]
@@ -114,6 +147,132 @@ def is_trusted_seed_refresh_pr(
     return True
 
 
+def is_control_plane_repo(repository: str) -> bool:
+    """Return True if the repository identifier targets a `.github` control-plane repo."""
+    normalized = repository.strip().lower()
+    return normalized == ".github" or normalized.endswith("/.github")
+
+
+def _normalize_repo_path(path: str) -> str:
+    normalized = path.strip().replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def _is_safe_control_plane_non_test_path(path: str) -> bool:
+    if path in CONTROL_PLANE_SAFE_EXACT_PATHS:
+        return True
+    if any(path.startswith(prefix) for prefix in CONTROL_PLANE_SAFE_PREFIXES):
+        return True
+    return "/" not in path and fnmatch.fnmatch(path, "README*.md")
+
+
+def extract_tests_diff(unified_diff: str) -> str:
+    """Extract unified diff sections belonging to `tests/**` files.
+
+    If no `diff --git ` headers are present, returns the input unchanged so callers
+    can also pass pre-filtered diff snippets directly.
+    """
+    if "diff --git " not in unified_diff:
+        return unified_diff
+
+    kept: list[str] = []
+    in_tests_section = False
+    for line in unified_diff.splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split()
+            paths: list[str] = []
+            for token in parts[2:4]:
+                cleaned = token
+                if cleaned.startswith(("a/", "b/")):
+                    cleaned = cleaned[2:]
+                paths.append(_normalize_repo_path(cleaned))
+            in_tests_section = any(p.startswith(CONTROL_PLANE_SAFE_TESTS_PREFIX) for p in paths)
+        if in_tests_section:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def diff_removes_tests_or_assertions(diff_text: str) -> bool:
+    """Return True if a unified diff removes any test definition or assertion line."""
+    for line in diff_text.splitlines():
+        if not line.startswith("-") or line.startswith("--- "):
+            continue
+        removed = line[1:].lstrip()
+        if _REMOVED_TEST_OR_ASSERT_RE.match(removed):
+            return True
+    return False
+
+
+def evaluate_control_plane_tier(
+    *,
+    changed_files: list[str] | tuple[str, ...] | None,
+    tests_diff: str | None = None,
+) -> tuple[bool, str]:
+    """Evaluate two-tier control-plane auto-merge eligibility for a `.github` repo PR.
+
+    Returns `(allowed, reason)`. Fails closed if `changed_files` is unavailable/empty,
+    if any file falls outside the safe allowlist (including protected rule/gate paths),
+    or if `tests/**` is modified without diff data or with removed test/assert lines.
+    """
+    if changed_files is None:
+        return (False, "control-plane file list unavailable; human review required")
+
+    normalized_files = sorted(
+        {_normalize_repo_path(f) for f in changed_files if f and _normalize_repo_path(f)}
+    )
+    if not normalized_files:
+        return (False, "control-plane PR has no changed file list; human review required")
+
+    protected_files: list[str] = []
+    outside_allowlist: list[str] = []
+    test_files: list[str] = []
+
+    for path in normalized_files:
+        if ".." in path.split("/"):
+            outside_allowlist.append(path)
+        elif path in CONTROL_PLANE_PROTECTED_EXACT_PATHS or any(
+            path.startswith(prefix) for prefix in CONTROL_PLANE_PROTECTED_PREFIXES
+        ):
+            protected_files.append(path)
+        elif path.startswith(CONTROL_PLANE_SAFE_TESTS_PREFIX):
+            test_files.append(path)
+        elif _is_safe_control_plane_non_test_path(path):
+            continue
+        else:
+            outside_allowlist.append(path)
+
+    if protected_files:
+        return (
+            False,
+            "control-plane protected rule/gate change requires human review: "
+            + ", ".join(protected_files),
+        )
+    if outside_allowlist:
+        return (
+            False,
+            "control-plane change outside safe allowlist requires human review: "
+            + ", ".join(outside_allowlist),
+        )
+    if test_files:
+        if tests_diff is None:
+            return (
+                False,
+                "control-plane tests/** diff unavailable; fail-closed pending human review",
+            )
+        scoped_diff = extract_tests_diff(tests_diff)
+        if diff_removes_tests_or_assertions(scoped_diff):
+            return (
+                False,
+                "control-plane tests/** diff removes or weakens test definitions/assertions; "
+                "human review required",
+            )
+        return (True, "control-plane safe config/docs/additive-tests change")
+
+    return (True, "control-plane safe config/docs change")
+
+
 def evaluate_auto_merge(
     *,
     is_draft: bool,
@@ -127,6 +286,9 @@ def evaluate_auto_merge(
     author_login: str = "",
     commit_authors: list[str] | tuple[str, ...] = (),
     changed_files: list[str] | tuple[str, ...] | None = None,
+    repository: str = "",
+    control_plane_mode: bool = False,
+    tests_diff: str | None = None,
 ) -> AutoMergeDecision:
     """Evaluate whether a PR should enable, disable, or leave auto-merge unchanged."""
     block_action: AutoMergeAction = "disable" if auto_merge_enabled else "noop"
@@ -204,6 +366,22 @@ def evaluate_auto_merge(
             open_blockers=unique_blockers,
         )
 
+    in_control_plane = control_plane_mode or is_control_plane_repo(repository)
+    cp_reason = ""
+    if in_control_plane:
+        cp_allowed, cp_reason = evaluate_control_plane_tier(
+            changed_files=changed_files,
+            tests_diff=tests_diff,
+        )
+        if not cp_allowed:
+            return AutoMergeDecision(
+                eligible=False,
+                action=block_action,
+                reason=cp_reason,
+                blocking_labels=(),
+                open_blockers=(),
+            )
+
     if auto_merge_enabled:
         return AutoMergeDecision(
             eligible=False,
@@ -213,12 +391,15 @@ def evaluate_auto_merge(
             open_blockers=(),
         )
 
-    reason = (
-        "trusted automated seed-refresh PR exempt from auto-applied "
-        "review/impact/seed-break-glass labels"
-        if seed_refresh_exempt and (label_set & SEED_REFRESH_EXEMPT_LABELS)
-        else "same-repo non-draft PR with no blocking labels or open blockers"
-    )
+    if seed_refresh_exempt and (label_set & SEED_REFRESH_EXEMPT_LABELS):
+        reason = (
+            "trusted automated seed-refresh PR exempt from auto-applied "
+            "review/impact/seed-break-glass labels"
+        )
+    elif in_control_plane:
+        reason = cp_reason
+    else:
+        reason = "same-repo non-draft PR with no blocking labels or open blockers"
     return AutoMergeDecision(
         eligible=True,
         action="enable",
@@ -254,6 +435,21 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Comma-separated open blocker issue/PR numbers.",
     )
     parser.add_argument(
+        "--repo",
+        default="",
+        help="Target repository name (e.g., fermix-lang/.github).",
+    )
+    parser.add_argument(
+        "--control-plane-mode",
+        action="store_true",
+        help="Explicitly enforce two-tier control-plane policy regardless of repo name.",
+    )
+    parser.add_argument(
+        "--tests-diff-file",
+        default="",
+        help="Path to unified diff file used to verify tests/** changes are additive.",
+    )
+    parser.add_argument(
         "--print-blockers-only",
         action="store_true",
         help="Print extracted Blocked by / Depends on refs (space-separated) and exit.",
@@ -287,6 +483,12 @@ def main(argv: list[str] | None = None) -> int:
             for item in pr["files"]
         )
 
+    tests_diff: str | None = None
+    if args.tests_diff_file:
+        tests_diff_path = Path(args.tests_diff_file)
+        if tests_diff_path.is_file():
+            tests_diff = tests_diff_path.read_text(encoding="utf-8", errors="replace")
+
     open_blockers = [
         int(tok.strip())
         for tok in args.open_blockers.split(",")
@@ -304,6 +506,9 @@ def main(argv: list[str] | None = None) -> int:
         author_login=author_login,
         commit_authors=commit_authors,
         changed_files=changed_files,
+        repository=str(args.repo or ""),
+        control_plane_mode=bool(args.control_plane_mode),
+        tests_diff=tests_diff,
     )
     print(json.dumps(asdict(decision), sort_keys=True))
     return 0
