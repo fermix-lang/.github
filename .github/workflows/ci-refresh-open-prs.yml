@@ -28,6 +28,11 @@ on:
         required: false
         type: number
         default: 1
+      max_leaf_batch:
+        description: Maximum number of pairwise file- and lane-disjoint Leaf/Docs PRs to batch concurrently (Root remains 1)
+        required: false
+        type: number
+        default: 1
     secrets:
       ci_bot_token:
         description: Optional fine-grained token to auto-update PR branches via GitHub API
@@ -73,10 +78,19 @@ jobs:
           CI_WORKFLOW: ${{ inputs.ci_workflow }}
           DOMINO_MODE: ${{ inputs.domino_mode }}
           MAX_DOMINO_REFRESHES: ${{ inputs.max_domino_refreshes }}
+          MAX_LEAF_BATCH: ${{ inputs.max_leaf_batch }}
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_SHA: ${{ github.sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          # On non-push triggers (workflow_dispatch, schedule, pull_request failover),
+          # github.event.before is empty and github.sha may not point at base branch tip.
+          if [ "$EVENT_NAME" != "push" ]; then
+            TARGET_SHA=$(git rev-parse "origin/${BASE_BRANCH}")
+            BEFORE_SHA=""
+            echo "Non-push trigger (${EVENT_NAME}): resolved TARGET_SHA=${TARGET_SHA} from origin/${BASE_BRANCH} (pure Domino mode)."
+          fi
           # Fetch all open PRs via cursor-paginated GraphQL (100/page, no 100-PR truncation)
           prs_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
             --fetch-open-prs \
@@ -199,12 +213,16 @@ jobs:
               print(f"{pr_str}\t{marker}\t{cycle_str}")
           ')
 
-          # Determine upfront whether base-branch gate files changed
-          gate_change_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
-            --has-gate-change \
-            --gate-base "$BEFORE_SHA" \
-            --gate-head "$TARGET_SHA")
-          has_gate_change=$(printf '%s' "$gate_change_json" | python3 -c 'import json, sys; print("true" if json.load(sys.stdin)["has_gate_change"] else "false")')
+          # Determine upfront whether base-branch gate files changed (pure Domino on non-push triggers)
+          if [ "$EVENT_NAME" != "push" ] || [ -z "$BEFORE_SHA" ]; then
+            has_gate_change="false"
+          else
+            gate_change_json=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+              --has-gate-change \
+              --gate-base "$BEFORE_SHA" \
+              --gate-head "$TARGET_SHA")
+            has_gate_change=$(printf '%s' "$gate_change_json" | python3 -c 'import json, sys; print("true" if json.load(sys.stdin)["has_gate_change"] else "false")')
+          fi
 
           # Fetch git refs ONLY for PRs that pass GraphQL eligibility/blocker filtering
           fetch_candidates_json=$(PRS_JSON="$prs_json" OPEN_BLOCKERS_JSON="$open_blockers_json" HAS_GATE_CHANGE="$has_gate_change" DOMINO_MODE="$DOMINO_MODE" CYCLE_MEMBERS_CSV="$cycle_members_csv" python3 -c '
@@ -236,27 +254,36 @@ jobs:
 
           declare -A domino_selected=()
           if [ "${DOMINO_MODE}" = "true" ]; then
-            domino_json=$(PRS_JSON="$prs_json" OPEN_BLOCKERS_JSON="$open_blockers_json" BEHIND_PRS_CSV="$behind_prs_csv" MAX_DOMINO="$MAX_DOMINO_REFRESHES" python3 -c '
+            domino_args=(--select-domino --with-reason)
+            if [ -f ".github/ci-routes.json" ]; then
+              domino_args+=(--ci-routes ".github/ci-routes.json")
+            fi
+            domino_json=$(PRS_JSON="$prs_json" OPEN_BLOCKERS_JSON="$open_blockers_json" BEHIND_PRS_CSV="$behind_prs_csv" MAX_DOMINO="$MAX_DOMINO_REFRESHES" MAX_LEAF_BATCH="$MAX_LEAF_BATCH" python3 -c '
           import json, os
           behind_raw = os.environ.get("BEHIND_PRS_CSV", "")
           behind_prs = [int(x) for x in behind_raw.split(",") if x.strip().isdigit()]
+          max_leaf = int(float(os.environ.get("MAX_LEAF_BATCH", "1")))
           payload = {
               "prs": json.loads(os.environ["PRS_JSON"]),
               "open_blockers_by_pr": json.loads(os.environ["OPEN_BLOCKERS_JSON"]),
               "behind_prs": behind_prs,
               "max_domino_refreshes": int(float(os.environ.get("MAX_DOMINO", "1"))),
+              "max_leaf_batch": max_leaf,
+              "leaf_batch_mode": max_leaf > 1,
           }
           print(json.dumps(payload))
-          ' | python3 .fermix-control-plane/scripts/pr_refresh_policy.py --select-domino)
+          ' | python3 .fermix-control-plane/scripts/pr_refresh_policy.py "${domino_args[@]}")
             while IFS= read -r d_pr; do
               [ -n "$d_pr" ] || continue
               domino_selected[$d_pr]="true"
             done < <(printf '%s' "$domino_json" | python3 -c '
           import json, sys
-          for n in json.load(sys.stdin):
+          data = json.load(sys.stdin)
+          items = data.get("selected", []) if isinstance(data, dict) else data
+          for n in items:
               print(n)
           ')
-            echo "Domino mode enabled (max=${MAX_DOMINO_REFRESHES}): selected PR(s) = ${domino_json}"
+            echo "Domino v2 mode (max=${MAX_DOMINO_REFRESHES}, max_leaf_batch=${MAX_LEAF_BATCH}): ${domino_json}"
           fi
 
           short_sha="${TARGET_SHA:0:7}"

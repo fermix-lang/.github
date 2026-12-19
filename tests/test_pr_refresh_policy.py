@@ -544,5 +544,268 @@ class GraphQLBatchingTests(unittest.TestCase):
         self.assertIn("--has-gate-change", wf)
 
 
+class DominoV2SchedulerTests(unittest.TestCase):
+    SAMPLE_ROUTES: dict[str, Any] = {
+        "schema": "fermix-ci-routes-v1",
+        "always_full_paths": [
+            ".github/ci-routes.json",
+            ".github/workflows/ci.yml",
+            "SPEC.md",
+            "docs/abi.md",
+        ],
+        "docs_only_patterns": [
+            "README.md",
+            "docs/**",
+        ],
+        "lanes": {
+            "governance": {
+                "always": True,
+                "patterns": [],
+            },
+            "compiler_bootstrap": {
+                "always": False,
+                "patterns": ["bootstrap/**", "runtime/**", "std/**"],
+            },
+            "tools_and_editor": {
+                "always": False,
+                "patterns": ["tools/**", "editors/vscode-fermix/**"],
+            },
+            "examples_leaf": {
+                "always": False,
+                "tier": "leaf",
+                "patterns": ["examples/**"],
+            },
+            "custom_root": {
+                "always": False,
+                "tier": "root",
+                "patterns": ["backends/**"],
+            },
+        },
+    }
+
+    def test_seed_refresh_exemption_passes_when_all_five_conditions_hold(self) -> None:
+        seed_pr = _make_pr(
+            50,
+            labels=[
+                {"name": "seed-refresh"},
+                {"name": "review:deep"},
+                {"name": "impact:abi"},
+                {"name": "impact:seed"},
+                {"name": "seed-break-glass"},
+            ],
+        )
+        seed_pr["title"] = "chore(seed): refresh bootstrap/seed/fermix1.c"
+        seed_pr["changed_files"] = ["bootstrap/seed/fermix1.c"]
+        self.assertTrue(refresh.is_seed_refresh_exempt_pr(seed_pr))
+        self.assertEqual(refresh.select_domino_refresh_targets([seed_pr]), (50,))
+
+    def test_seed_refresh_exemption_blocks_hard_label_extra_file_or_wrong_title(self) -> None:
+        def _base_seed(num: int) -> dict[str, Any]:
+            pr = _make_pr(
+                num,
+                labels=[
+                    {"name": "seed-refresh"},
+                    {"name": "impact:seed"},
+                    {"name": "seed-break-glass"},
+                ],
+            )
+            pr["title"] = "chore(seed): refresh bootstrap/seed/fermix1.c"
+            pr["changed_files"] = ["bootstrap/seed/fermix1.c"]
+            return pr
+
+        for hard_lbl in (
+            "do-not-merge",
+            "status:blocked",
+            "human:architecture",
+            "stage0-break-glass",
+            "impact:tcb",
+        ):
+            pr = _base_seed(60)
+            pr["labels"].append({"name": hard_lbl})
+            self.assertFalse(refresh.is_seed_refresh_exempt_pr(pr), hard_lbl)
+            self.assertEqual(refresh.select_domino_refresh_targets([pr]), (), hard_lbl)
+
+        extra_file_pr = _base_seed(61)
+        extra_file_pr["changed_files"] = ["bootstrap/seed/fermix1.c", "runtime/rt.c"]
+        self.assertFalse(refresh.is_seed_refresh_exempt_pr(extra_file_pr))
+        self.assertEqual(refresh.select_domino_refresh_targets([extra_file_pr]), ())
+
+        missing_files_pr = _base_seed(62)
+        del missing_files_pr["changed_files"]
+        self.assertFalse(refresh.is_seed_refresh_exempt_pr(missing_files_pr))
+        self.assertEqual(refresh.select_domino_refresh_targets([missing_files_pr]), ())
+
+        wrong_title_pr = _base_seed(63)
+        wrong_title_pr["title"] = "feat: not a seed refresh"
+        self.assertFalse(refresh.is_seed_refresh_exempt_pr(wrong_title_pr))
+        self.assertEqual(refresh.select_domino_refresh_targets([wrong_title_pr]), ())
+
+    def test_load_ci_routes_fails_closed_when_missing_or_invalid(self) -> None:
+        self.assertIsNone(refresh.load_ci_routes(ROOT / "nonexistent-ci-routes.json"))
+        self.assertEqual(
+            refresh.classify_pr_tier_and_lanes(["README.md"], None),
+            ("root", ()),
+        )
+        self.assertEqual(
+            refresh.classify_pr_tier_and_lanes([], self.SAMPLE_ROUTES),
+            ("root", ()),
+        )
+
+    def test_docs_and_leaf_first_priority_over_older_root_pr(self) -> None:
+        prs = [
+            _make_pr(10),  # oldest, root
+            _make_pr(11),  # newer, leaf
+            _make_pr(12),  # newest, docs_only
+        ]
+        changed = {
+            10: ["bootstrap/stage1/src/main.c"],
+            11: ["tools/fermix-fmt/main.rs"],
+            12: ["docs/guide.md"],
+        }
+        plan = refresh.select_domino_plan(
+            prs,
+            max_domino_refreshes=3,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+        )
+        self.assertEqual(plan.selected, (12, 11, 10))
+        self.assertEqual(plan.tiers[10], "root")
+        self.assertEqual(plan.tiers[11], "leaf")
+        self.assertEqual(plan.tiers[12], "docs_only")
+
+    def test_tier_classification_fails_closed_for_root_coupling_paths(self) -> None:
+        for path in (
+            "SPEC.md",
+            "docs/abi.md",
+            ".github/workflows/ci.yml",
+            "CODEOWNERS",
+            "pyproject.toml",
+            "uv.lock",
+            "TOOLCHAIN.toml",
+            "bootstrap/seed/fermix1.c",
+            "runtime/rt.c",
+            "std/core.fx",
+            "backends/llvm/emit.rs",
+            "unmapped/file.txt",
+        ):
+            tier, _ = refresh.classify_pr_tier_and_lanes([path], self.SAMPLE_ROUTES)
+            self.assertEqual(tier, "root", path)
+
+    def test_inflight_root_pauses_domino_but_failed_root_triggers_failover(self) -> None:
+        behind_leaf = _make_pr(20, merge_state="BEHIND")
+        inflight_root = _make_pr(
+            15,
+            merge_state="CLEAN",
+            status_check_rollup=[{"status": "IN_PROGRESS", "conclusion": ""}],
+        )
+        changed = {
+            15: ["bootstrap/stage1/src/main.c"],
+            20: ["docs/intro.md"],
+        }
+        paused = refresh.select_domino_plan(
+            [inflight_root, behind_leaf],
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+        )
+        self.assertEqual(paused.selected, ())
+        self.assertEqual(paused.reason, "root-in-flight")
+
+        failed_root = _make_pr(
+            16,
+            merge_state="CLEAN",
+            status_check_rollup=[
+                {"status": "IN_PROGRESS", "conclusion": ""},
+                {"status": "COMPLETED", "conclusion": "FAILURE"},
+            ],
+        )
+        failover = refresh.select_domino_plan(
+            [failed_root, behind_leaf],
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr={
+                16: ["bootstrap/stage1/src/main.c"],
+                20: ["docs/intro.md"],
+            },
+        )
+        self.assertEqual(failover.selected, (20,))
+        self.assertEqual(failover.reason, "docs_only-single")
+
+    def test_orthogonal_leaf_batching_disjoint_files_and_lanes_and_root_single(self) -> None:
+        prs = [
+            _make_pr(10),  # docs_only A
+            _make_pr(11),  # docs_only B (disjoint file, empty lanes)
+            _make_pr(12),  # docs_only C (overlaps file with #10 -> excluded)
+            _make_pr(13),  # leaf tools_and_editor
+            _make_pr(14),  # leaf tools_and_editor (same lane as #13 -> excluded)
+            _make_pr(15),  # leaf examples_leaf (disjoint file & lane -> included)
+            _make_pr(16),  # root (never batched with leaf/docs)
+        ]
+        changed = {
+            10: ["docs/a.md"],
+            11: ["docs/b.md"],
+            12: ["docs/a.md", "docs/c.md"],
+            13: ["tools/fmt.rs"],
+            14: ["editors/vscode-fermix/ext.ts"],
+            15: ["examples/hello.fx"],
+            16: ["runtime/rt.c"],
+        }
+        plan = refresh.select_domino_plan(
+            prs,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+            max_leaf_batch=4,
+            leaf_batch_mode=True,
+        )
+        self.assertEqual(plan.selected, (10, 11, 13, 15))
+        self.assertEqual(plan.reason, "leaf-batch")
+
+        # When only Root PRs are behind, batch size is strictly 1 even with max_leaf_batch=4.
+        root_prs = [_make_pr(30), _make_pr(31)]
+        root_plan = refresh.select_domino_plan(
+            root_prs,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr={
+                30: ["bootstrap/a.c"],
+                31: ["runtime/b.c"],
+            },
+            max_leaf_batch=4,
+            leaf_batch_mode=True,
+        )
+        self.assertEqual(root_plan.selected, (30,))
+        self.assertEqual(root_plan.reason, "root-single")
+
+    def test_cli_select_domino_with_reason_and_workflow_non_push_safety(self) -> None:
+        payload = {
+            "prs": [
+                _make_pr(40, merge_state="BEHIND"),
+                _make_pr(41, merge_state="BEHIND"),
+            ],
+            "ci_routes": self.SAMPLE_ROUTES,
+            "changed_files_by_pr": {
+                "40": ["bootstrap/stage1/src/main.c"],
+                "41": ["docs/new.md"],
+            },
+            "max_leaf_batch": 2,
+            "leaf_batch_mode": True,
+        }
+        buf = io.StringIO()
+        with (
+            patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
+            redirect_stdout(buf),
+        ):
+            rc = refresh.main(["--select-domino", "--with-reason"])
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["selected"], [41])
+        self.assertEqual(out["reason"], "docs_only-single")
+        self.assertEqual(out["tiers"]["41"], "docs_only")
+
+        wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("max_leaf_batch", wf)
+        self.assertIn('if [ "$EVENT_NAME" != "push" ]', wf)
+        self.assertIn("--with-reason", wf)
+
+
 if __name__ == "__main__":
     unittest.main()
