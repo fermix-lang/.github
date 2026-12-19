@@ -880,12 +880,22 @@ class NightRelayAndSlotDecouplingTests(unittest.TestCase):
         for label, bad_pr in cases.items():
             with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
                 state_file = Path(td) / "state.json"
+                def _fetch_bad_pr(
+                    _r: Path, _n: int, captured: dict[str, object] = bad_pr
+                ) -> dict[str, object]:
+                    return captured
+
+                def _fetch_open_prs(
+                    _r: Path, captured: dict[str, object] = bad_pr
+                ) -> list[dict[str, object]]:
+                    return [captured]
+
                 with mock.patch.dict(os.environ, self._base_env(state_file)):
                     res = guard.handle_night_relay(
                         ROOT,
                         current_pr_fetcher=lambda _r: None,
-                        pr_by_number_fetcher=lambda _r, _n, p=bad_pr: p,
-                        open_prs_fetcher=lambda _r, p=bad_pr: [p],
+                        pr_by_number_fetcher=_fetch_bad_pr,
+                        open_prs_fetcher=_fetch_open_prs,
                         ready_issues_fetcher=lambda _r: ready_issues,
                         git_clean_checker=lambda _r: True,
                         git_head_getter=lambda _r: "a" * 40,
