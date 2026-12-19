@@ -442,6 +442,64 @@ class CiRouterTests(unittest.TestCase):
         self.assertEqual(push_docs_res["mode"], "full")
         self.assertEqual(push_docs_res["lanes"], {"governance": True, "heavy_build": True})
 
+    def test_pull_request_docs_only_falls_through_to_pr_routed(self) -> None:
+        manifest: dict[str, Any] = {
+            "schema": "custom-ci-routes-v1",
+            "always_full_events": ["push", "merge_group", "workflow_dispatch"],
+            "always_full_paths": [".github/ci-routes.json"],
+            "known_top_level_paths": [".github", "docs", "leaf", "root", "README.md"],
+            "docs_only_routable_events": ["pull_request", "merge_group"],
+            "docs_only_patterns": ["docs/**", "*.md"],
+            "lanes": {
+                "governance": {"always_run": True, "patterns": []},
+                "leaf_lane": {"patterns": ["leaf/**"]},
+                "root_lane": {"patterns": ["root/**"]},
+            },
+        }
+        pr_docs_res = self.router.compute_routes(
+            manifest,
+            event="pull_request",
+            files=["README.md", "docs/guide.md"],
+        )
+        self.assertEqual(pr_docs_res["mode"], "merge-group-docs-only")
+        self.assertEqual(
+            pr_docs_res["lanes"],
+            {"governance": True, "leaf_lane": False, "root_lane": False},
+        )
+
+        pr_leaf_res = self.router.compute_routes(
+            manifest,
+            event="pull_request",
+            files=["README.md", "leaf/mod.py"],
+        )
+        self.assertEqual(pr_leaf_res["mode"], "pr-routed")
+        self.assertEqual(
+            pr_leaf_res["lanes"],
+            {"governance": True, "leaf_lane": True, "root_lane": False},
+        )
+
+        pr_root_res = self.router.compute_routes(
+            manifest,
+            event="pull_request",
+            files=["root/core.py"],
+        )
+        self.assertEqual(pr_root_res["mode"], "pr-routed")
+        self.assertEqual(
+            pr_root_res["lanes"],
+            {"governance": True, "leaf_lane": False, "root_lane": True},
+        )
+
+        mg_non_doc_res = self.router.compute_routes(
+            manifest,
+            event="merge_group",
+            files=["README.md", "leaf/mod.py"],
+        )
+        self.assertEqual(mg_non_doc_res["mode"], "full")
+        self.assertEqual(
+            mg_non_doc_res["lanes"],
+            {"governance": True, "leaf_lane": True, "root_lane": True},
+        )
+
 
 class WorkflowAndActionInvariantsTests(unittest.TestCase):
     def test_ci_route_action_structure_and_no_shell_interpolation(self) -> None:

@@ -224,27 +224,28 @@ def compute_routes(
             ),
             None,
         )
-        if non_doc is not None:
+        if non_doc is None:
+            docs_lanes = {
+                lane_name: bool(lane_cfg.get("always_run", False))
+                or bool(lane_cfg.get("always", False))
+                for lane_name, lane_cfg in lanes_cfg.items()
+            }
+            return {
+                "schema": schema,
+                "event": event,
+                "mode": "merge-group-docs-only",
+                "reason": (
+                    f"all {len(changed_files)} changed file(s) matched docs_only_patterns "
+                    f"on '{event}'"
+                ),
+                "changed_files": changed_files,
+                "lanes": docs_lanes,
+            }
+        if event in always_full_events:
             return _full(
                 f"event '{event}' touched non-docs path '{non_doc}' (fail-closed)",
                 changed_files,
             )
-        docs_lanes = {
-            lane_name: bool(lane_cfg.get("always_run", False))
-            or bool(lane_cfg.get("always", False))
-            for lane_name, lane_cfg in lanes_cfg.items()
-        }
-        return {
-            "schema": schema,
-            "event": event,
-            "mode": "merge-group-docs-only",
-            "reason": (
-                f"all {len(changed_files)} changed file(s) matched docs_only_patterns "
-                f"on '{event}'"
-            ),
-            "changed_files": changed_files,
-            "lanes": docs_lanes,
-        }
 
     lane_decisions: dict[str, bool] = {}
     for lane_name, lane_cfg in lanes_cfg.items():
