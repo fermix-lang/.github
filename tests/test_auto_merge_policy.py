@@ -740,8 +740,239 @@ class AutoMergePolicyTests(unittest.TestCase):
         )
         self.assertIn("mergeStateStatus,statusCheckRollup", wf)
         self.assertIn("--check-clean-ready", wf)
+        self.assertIn("--needs-tests-diff", wf)
         self.assertIn('grep -qi "clean status"', wf)
         self.assertIn('gh pr merge "$PR_NUMBER" --repo "$REPO" --squash', wf)
+
+    def test_protected_security_test_matcher(self) -> None:
+        protected_paths = (
+            "tests/test_negative_soundness_suite.py",
+            "./tests/test_negative_soundness_suite.py",
+            "test_negative_soundness_suite.py",
+            "subpkg/tests/test_negative_soundness_suite.py",
+            "tests/test_security_policy.py",
+            "tests/test_prompt_injection.py",
+            "tests/test_memory_safety.py",
+            "tests/test_caps_enforcement.py",
+            "tests/test_fcore_v2_simd_and_capability_lowering.py",
+            "tests/test_stage1_dx_capabilities.py",
+            "tests/test_soundness_regressions.py",
+            "tests/test_verify_abi_adversarial.py",
+            "tests/test_sandbox_escape.py",
+            "tests/test_stage1_idx_check_stringop_overflow.py",
+            "tests/test_trae_hook_guard.py",
+            "TESTS/TEST_SECURITY_GUARDS.PY",
+        )
+        for path in protected_paths:
+            self.assertTrue(amp.is_protected_security_test_path(path), msg=path)
+
+        normal_paths = (
+            "tests/test_std_library.py",
+            "tests/test_abi_diff.py",
+            "tests/test_cli_contract_matrix.py",
+            "tests/test_stage1_async_await.py",
+            "tests/test_verify_examples.py",
+            "tests/helpers/security_utils.py",
+            "src/security.py",
+            "docs/security_notes.md",
+            "",
+        )
+        for path in normal_paths:
+            self.assertFalse(amp.is_protected_security_test_path(path), msg=path)
+
+    def test_non_control_plane_blocks_unverified_or_removed_security_assertions(self) -> None:
+        # Missing diff for protected security test fails closed
+        no_diff = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=True,
+            labels=[],
+            changed_files=["tests/test_negative_soundness_suite.py"],
+            repository="fermix-lang/fermix",
+            tests_diff=None,
+        )
+        self.assertFalse(no_diff.eligible)
+        self.assertEqual(no_diff.action, "disable")
+        self.assertIn("fail-closed", no_diff.reason)
+
+        bad_diffs = [
+            (
+                "removed-assert",
+                "tests/test_negative_soundness_suite.py",
+                "diff --git a/tests/test_negative_soundness_suite.py "
+                "b/tests/test_negative_soundness_suite.py\n"
+                "--- a/tests/test_negative_soundness_suite.py\n"
+                "+++ b/tests/test_negative_soundness_suite.py\n"
+                "-    assert rejected is True\n"
+                "+    assert rejected is not None\n",
+            ),
+            (
+                "removed-test-def",
+                "tests/test_prompt_injection.py",
+                "diff --git a/tests/test_prompt_injection.py b/tests/test_prompt_injection.py\n"
+                "--- a/tests/test_prompt_injection.py\n"
+                "+++ b/tests/test_prompt_injection.py\n"
+                "-def test_blocks_shell_injection():\n",
+            ),
+            (
+                "removed-unittest-assert",
+                "tests/test_stage1_dx_capabilities.py",
+                "diff --git a/tests/test_stage1_dx_capabilities.py "
+                "b/tests/test_stage1_dx_capabilities.py\n"
+                "--- a/tests/test_stage1_dx_capabilities.py\n"
+                "+++ b/tests/test_stage1_dx_capabilities.py\n"
+                "-        self.assertEqual(cap_denied, True)\n",
+            ),
+        ]
+        for label, file_path, diff_text in bad_diffs:
+            d_on = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=True,
+                labels=[],
+                changed_files=[file_path],
+                repository="fermix-lang/fermix",
+                tests_diff=diff_text,
+            )
+            self.assertFalse(d_on.eligible, msg=label)
+            self.assertEqual(d_on.action, "disable", msg=label)
+            self.assertIn("protected security/soundness", d_on.reason, msg=label)
+
+            d_off = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=False,
+                labels=[],
+                changed_files=[file_path],
+                repository="fermix-lang/fermix",
+                tests_diff=diff_text,
+            )
+            self.assertFalse(d_off.eligible, msg=label)
+            self.assertEqual(d_off.action, "noop", msg=label)
+
+    def test_non_control_plane_allows_additive_security_tests_and_normal_refactors(self) -> None:
+        # Pure additive change to protected security suite is allowed
+        additive_diff = (
+            "diff --git a/tests/test_negative_soundness_suite.py "
+            "b/tests/test_negative_soundness_suite.py\n"
+            "--- a/tests/test_negative_soundness_suite.py\n"
+            "+++ b/tests/test_negative_soundness_suite.py\n"
+            "@@ -10,2 +10,5 @@\n"
+            " def test_existing_case():\n"
+            "     assert True\n"
+            "+def test_new_negative_case():\n"
+            "+    assert rejects_unsound()\n"
+        )
+        ok_additive = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=[],
+            changed_files=["tests/test_negative_soundness_suite.py"],
+            repository="fermix-lang/fermix",
+            tests_diff=additive_diff,
+        )
+        self.assertTrue(ok_additive.eligible)
+        self.assertEqual(ok_additive.action, "enable")
+        self.assertIn("additive change", ok_additive.reason)
+
+        # Removing assertion in normal unit test does NOT block additive security suite change
+        mixed_diff = (
+            "diff --git a/tests/test_std_library.py b/tests/test_std_library.py\n"
+            "--- a/tests/test_std_library.py\n"
+            "+++ b/tests/test_std_library.py\n"
+            "-    assert old_helper() == 1\n"
+            "+    assert new_helper() == 1\n"
+            "diff --git a/tests/test_negative_soundness_suite.py "
+            "b/tests/test_negative_soundness_suite.py\n"
+            "--- a/tests/test_negative_soundness_suite.py\n"
+            "+++ b/tests/test_negative_soundness_suite.py\n"
+            "+def test_extra_guard():\n"
+            "+    assert True\n"
+        )
+        ok_mixed = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=[],
+            changed_files=[
+                "tests/test_std_library.py",
+                "tests/test_negative_soundness_suite.py",
+            ],
+            repository="fermix-lang/fermix",
+            tests_diff=mixed_diff,
+        )
+        self.assertTrue(ok_mixed.eligible)
+        self.assertEqual(ok_mixed.action, "enable")
+
+        # Normal unit-test refactor without touching protected suite does not require diff
+        ok_normal = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=[],
+            changed_files=["tests/test_std_library.py", "src/main.rs"],
+            repository="fermix-lang/fermix",
+            tests_diff=None,
+        )
+        self.assertTrue(ok_normal.eligible)
+        self.assertEqual(ok_normal.action, "enable")
+
+    def test_cli_needs_tests_diff_and_non_control_plane_diff_file(self) -> None:
+        cases = [
+            ("fermix-lang/.github", ["tests/test_auto_merge_policy.py"], "true"),
+            ("fermix-lang/.github", ["README.md"], "false"),
+            ("fermix-lang/fermix", ["tests/test_negative_soundness_suite.py"], "true"),
+            ("fermix-lang/fermix", ["tests/test_security_policy.py"], "true"),
+            ("fermix-lang/fermix", ["tests/test_std_library.py"], "false"),
+        ]
+        for repo, files, expected in cases:
+            pr_json = json.dumps({"files": [{"path": p} for p in files]})
+            buf = StringIO()
+            with redirect_stdout(buf):
+                rc = amp.main(["--pr-json", pr_json, "--repo", repo, "--needs-tests-diff"])
+            self.assertEqual(rc, 0, msg=f"{repo}:{files}")
+            self.assertEqual(buf.getvalue().strip(), expected, msg=f"{repo}:{files}")
+
+        # End-to-end CLI check denying removed assertion in non-control-plane protected test
+        pr_json = json.dumps(
+            {
+                "number": 99,
+                "body": "Tracking: none",
+                "isDraft": False,
+                "isCrossRepository": False,
+                "autoMergeRequest": {"mergeMethod": "SQUASH"},
+                "labels": [],
+                "mergeable": "MERGEABLE",
+                "headRefName": "fix/refactor-tests",
+                "files": [{"path": "tests/test_negative_soundness_suite.py"}],
+            }
+        )
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".diff") as tf:
+            tf.write(
+                "diff --git a/tests/test_negative_soundness_suite.py "
+                "b/tests/test_negative_soundness_suite.py\n"
+                "--- a/tests/test_negative_soundness_suite.py\n"
+                "+++ b/tests/test_negative_soundness_suite.py\n"
+                "-    assert must_reject(bad_input)\n"
+            )
+            tf.flush()
+            buf = StringIO()
+            with redirect_stdout(buf):
+                rc = amp.main(
+                    [
+                        "--pr-json",
+                        pr_json,
+                        "--repo",
+                        "fermix-lang/fermix",
+                        "--tests-diff-file",
+                        tf.name,
+                    ]
+                )
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertFalse(payload["eligible"])
+        self.assertEqual(payload["action"], "disable")
 
 
 if __name__ == "__main__":
