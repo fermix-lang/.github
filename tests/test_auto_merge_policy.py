@@ -318,6 +318,72 @@ class AutoMergePolicyTests(unittest.TestCase):
         self.assertEqual(with_other_label.action, "disable")
         self.assertEqual(with_other_label.blocking_labels, ("do-not-merge",))
 
+    def test_seed_refresh_exempts_all_four_auto_applied_labels(self) -> None:
+        all_four = ["seed-break-glass", "review:deep", "impact:seed", "impact:abi"]
+        decision = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=all_four,
+            mergeable_state="MERGEABLE",
+            head_ref_name="chore/seed-refresh",
+            title="chore(seed): refresh bootstrap/seed/fermix1.c",
+            author_login="github-actions[bot]",
+            commit_authors=["github-actions[bot]"],
+            changed_files=["bootstrap/seed/fermix1.c"],
+        )
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.action, "enable")
+        self.assertEqual(decision.blocking_labels, ())
+
+    def test_seed_refresh_still_blocks_manual_and_emergency_brake_labels(self) -> None:
+        for brake_label in (
+            "do-not-merge",
+            "status:blocked",
+            "human:architecture",
+            "stage0-break-glass",
+            "impact:tcb",
+        ):
+            decision = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=True,
+                labels=[
+                    "seed-break-glass",
+                    "review:deep",
+                    "impact:seed",
+                    "impact:abi",
+                    brake_label,
+                ],
+                mergeable_state="MERGEABLE",
+                head_ref_name="chore/seed-refresh",
+                title="chore(seed): refresh bootstrap/seed/fermix1.c",
+                author_login="github-actions[bot]",
+                commit_authors=["github-actions[bot]"],
+                changed_files=["bootstrap/seed/fermix1.c"],
+            )
+            self.assertFalse(decision.eligible, msg=brake_label)
+            self.assertEqual(decision.action, "disable", msg=brake_label)
+            self.assertEqual(decision.blocking_labels, (brake_label,), msg=brake_label)
+
+    def test_manual_pr_still_blocked_by_exempt_labels(self) -> None:
+        for lbl in ("review:deep", "impact:abi", "impact:seed", "seed-break-glass"):
+            decision = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=True,
+                labels=[lbl],
+                mergeable_state="MERGEABLE",
+                head_ref_name="fix/manual-change",
+                title="fix(core): manual change",
+                author_login="human-dev",
+                commit_authors=["human-dev"],
+                changed_files=["src/main.rs"],
+            )
+            self.assertFalse(decision.eligible, msg=lbl)
+            self.assertEqual(decision.action, "disable", msg=lbl)
+            self.assertEqual(decision.blocking_labels, (lbl,), msg=lbl)
+
     def test_cli_seed_refresh_exemption_and_workflow_fields(self) -> None:
         pr_json = json.dumps(
             {
