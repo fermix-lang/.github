@@ -165,7 +165,10 @@ class ReusableReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("timeout-minutes: 15", self.text)
         self.assertIn("concurrency:", self.text)
         self.assertIn("cancel-in-progress: false", self.text)
-        self.assertIn("group: release-${{ github.repository }}-${{ inputs.release_mode }}-", self.text)
+        self.assertIn(
+            "group: release-${{ github.repository }}-${{ inputs.release_mode }}-",
+            self.text,
+        )
 
     def test_all_actions_sha_pinned_and_ci_redlines_respected(self) -> None:
         uses_matches = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", self.text, flags=re.MULTILINE)
