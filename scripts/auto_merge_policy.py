@@ -15,6 +15,7 @@ import fnmatch
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -84,6 +85,25 @@ CONTROL_PLANE_SAFE_PREFIXES: tuple[str, ...] = (
     "profile/",
 )
 CONTROL_PLANE_SAFE_TESTS_PREFIX = "tests/"
+
+PROTECTED_SECURITY_TEST_EXACT_NAMES: frozenset[str] = frozenset(
+    {
+        "test_negative_soundness_suite.py",
+    }
+)
+PROTECTED_SECURITY_TEST_BASENAME_PATTERNS: tuple[str, ...] = (
+    "test_*security*.py",
+    "test_*injection*.py",
+    "test_*safety*.py",
+    "test_*caps*.py",
+    "test_*capability*.py",
+    "test_*capabilities*.py",
+    "test_*soundness*.py",
+    "test_*adversarial*.py",
+    "test_*sandbox*.py",
+    "test_*overflow*.py",
+    "test_*hook_guard*.py",
+)
 
 _REMOVED_TEST_OR_ASSERT_RE = re.compile(
     r"^(?:async\s+)?def\s+test_\w*\b|^assert\b|^self\.assert\w*\s*\("
@@ -168,8 +188,59 @@ def _is_safe_control_plane_non_test_path(path: str) -> bool:
     return "/" not in path and fnmatch.fnmatch(path, "README*.md")
 
 
-def extract_tests_diff(unified_diff: str) -> str:
-    """Extract unified diff sections belonging to `tests/**` files.
+def is_protected_security_test_path(path: str) -> bool:
+    """Return True if a repo path targets a protected security or soundness test suite."""
+    normalized = _normalize_repo_path(path).lower()
+    if not normalized:
+        return False
+    basename = normalized.rsplit("/", 1)[-1]
+    if basename in PROTECTED_SECURITY_TEST_EXACT_NAMES:
+        return True
+    if not (normalized.startswith("tests/") or "/tests/" in normalized):
+        return False
+    return any(fnmatch.fnmatch(basename, pat) for pat in PROTECTED_SECURITY_TEST_BASENAME_PATTERNS)
+
+
+def find_protected_security_test_files(
+    changed_files: list[str] | tuple[str, ...] | None,
+) -> tuple[str, ...]:
+    """Return sorted normalized paths matching protected security/soundness test suites."""
+    if not changed_files:
+        return ()
+    return tuple(
+        sorted(
+            {
+                normalized
+                for f in changed_files
+                if f
+                and (normalized := _normalize_repo_path(f))
+                and is_protected_security_test_path(normalized)
+            }
+        )
+    )
+
+
+def needs_tests_diff(
+    *,
+    changed_files: list[str] | tuple[str, ...] | None,
+    repository: str = "",
+    control_plane_mode: bool = False,
+) -> bool:
+    """Return True when the PR requires unified diff inspection for test files."""
+    if not changed_files:
+        return False
+    in_control_plane = control_plane_mode or is_control_plane_repo(repository)
+    if in_control_plane:
+        return any(
+            _normalize_repo_path(f).startswith(CONTROL_PLANE_SAFE_TESTS_PREFIX)
+            for f in changed_files
+            if f
+        )
+    return bool(find_protected_security_test_files(changed_files))
+
+
+def _extract_matching_diff(unified_diff: str, predicate: Callable[[str], bool]) -> str:
+    """Extract unified diff sections where either side's normalized path satisfies `predicate`.
 
     If no `diff --git ` headers are present, returns the input unchanged so callers
     can also pass pre-filtered diff snippets directly.
@@ -178,7 +249,7 @@ def extract_tests_diff(unified_diff: str) -> str:
         return unified_diff
 
     kept: list[str] = []
-    in_tests_section = False
+    in_matching_section = False
     for line in unified_diff.splitlines():
         if line.startswith("diff --git "):
             parts = line.split()
@@ -188,10 +259,56 @@ def extract_tests_diff(unified_diff: str) -> str:
                 if cleaned.startswith(("a/", "b/")):
                     cleaned = cleaned[2:]
                 paths.append(_normalize_repo_path(cleaned))
-            in_tests_section = any(p.startswith(CONTROL_PLANE_SAFE_TESTS_PREFIX) for p in paths)
-        if in_tests_section:
+            in_matching_section = any(predicate(p) for p in paths)
+        if in_matching_section:
             kept.append(line)
     return "\n".join(kept)
+
+
+def extract_tests_diff(unified_diff: str) -> str:
+    """Extract unified diff sections belonging to `tests/**` files."""
+    return _extract_matching_diff(
+        unified_diff,
+        lambda p: p.startswith(CONTROL_PLANE_SAFE_TESTS_PREFIX),
+    )
+
+
+def extract_protected_security_tests_diff(unified_diff: str) -> str:
+    """Extract unified diff sections belonging to protected security/soundness test files."""
+    return _extract_matching_diff(unified_diff, is_protected_security_test_path)
+
+
+def evaluate_protected_security_tests(
+    *,
+    changed_files: list[str] | tuple[str, ...] | None,
+    tests_diff: str | None = None,
+) -> tuple[bool, str]:
+    """Deny auto-merge when a non-control-plane PR removes protected security/soundness tests.
+
+    Returns `(allowed, reason)`. Allows PRs that do not touch protected test files,
+    or that make strictly additive changes to them. Fails closed if `tests_diff` is
+    unavailable or if `diff_removes_tests_or_assertions()` triggers on the scoped diff.
+    """
+    protected_tests = find_protected_security_test_files(changed_files)
+    if not protected_tests:
+        return (True, "")
+    if tests_diff is None:
+        return (
+            False,
+            "protected security/soundness test diff unavailable; fail-closed pending human review: "
+            + ", ".join(protected_tests),
+        )
+    scoped_diff = extract_protected_security_tests_diff(tests_diff)
+    if diff_removes_tests_or_assertions(scoped_diff):
+        return (
+            False,
+            "protected security/soundness test diff removes or weakens test "
+            "definitions/assertions; human review required: " + ", ".join(protected_tests),
+        )
+    return (
+        True,
+        "additive change to protected security/soundness test(s): " + ", ".join(protected_tests),
+    )
 
 
 def diff_removes_tests_or_assertions(diff_text: str) -> bool:
@@ -368,6 +485,7 @@ def evaluate_auto_merge(
 
     in_control_plane = control_plane_mode or is_control_plane_repo(repository)
     cp_reason = ""
+    sec_reason = ""
     if in_control_plane:
         cp_allowed, cp_reason = evaluate_control_plane_tier(
             changed_files=changed_files,
@@ -378,6 +496,19 @@ def evaluate_auto_merge(
                 eligible=False,
                 action=block_action,
                 reason=cp_reason,
+                blocking_labels=(),
+                open_blockers=(),
+            )
+    else:
+        sec_allowed, sec_reason = evaluate_protected_security_tests(
+            changed_files=changed_files,
+            tests_diff=tests_diff,
+        )
+        if not sec_allowed:
+            return AutoMergeDecision(
+                eligible=False,
+                action=block_action,
+                reason=sec_reason,
                 blocking_labels=(),
                 open_blockers=(),
             )
@@ -398,6 +529,8 @@ def evaluate_auto_merge(
         )
     elif in_control_plane:
         reason = cp_reason
+    elif sec_reason:
+        reason = sec_reason
     else:
         reason = "same-repo non-draft PR with no blocking labels or open blockers"
     return AutoMergeDecision(
@@ -476,7 +609,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--tests-diff-file",
         default="",
-        help="Path to unified diff file used to verify tests/** changes are additive.",
+        help=(
+            "Path to unified diff file used to verify tests/** or protected security/soundness "
+            "test changes are additive."
+        ),
+    )
+    parser.add_argument(
+        "--needs-tests-diff",
+        action="store_true",
+        help="Print true/false indicating whether this PR requires a unified diff for tests.",
     )
     parser.add_argument(
         "--print-blockers-only",
@@ -507,10 +648,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ready else 1
 
     raw_labels = pr.get("labels") or []
-    labels = [
-        str(item["name"]) if isinstance(item, dict) else str(item)
-        for item in raw_labels
-    ]
+    labels = [str(item["name"]) if isinstance(item, dict) else str(item) for item in raw_labels]
     raw_author = pr.get("author")
     author_login = str(raw_author.get("login") or "") if isinstance(raw_author, dict) else ""
     commit_authors = _extract_commit_authors(pr)
@@ -518,9 +656,17 @@ def main(argv: list[str] | None = None) -> int:
     changed_files: tuple[str, ...] | None = None
     if "files" in pr and isinstance(pr["files"], list):
         changed_files = tuple(
-            str(item["path"]) if isinstance(item, dict) else str(item)
-            for item in pr["files"]
+            str(item["path"]) if isinstance(item, dict) else str(item) for item in pr["files"]
         )
+
+    if args.needs_tests_diff:
+        required = needs_tests_diff(
+            changed_files=changed_files,
+            repository=str(args.repo or ""),
+            control_plane_mode=bool(args.control_plane_mode),
+        )
+        print("true" if required else "false")
+        return 0
 
     tests_diff: str | None = None
     if args.tests_diff_file:
@@ -529,9 +675,7 @@ def main(argv: list[str] | None = None) -> int:
             tests_diff = tests_diff_path.read_text(encoding="utf-8", errors="replace")
 
     open_blockers = [
-        int(tok.strip())
-        for tok in args.open_blockers.split(",")
-        if tok.strip().isdigit()
+        int(tok.strip()) for tok in args.open_blockers.split(",") if tok.strip().isdigit()
     ]
     decision = evaluate_auto_merge(
         is_draft=bool(pr.get("isDraft", False)),
