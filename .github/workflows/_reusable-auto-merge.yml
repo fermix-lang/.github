@@ -54,7 +54,7 @@ jobs:
 
           pr_json=$(gh pr view "$PR_NUMBER" \
             --repo "$REPO" \
-            --json number,body,isDraft,isCrossRepository,autoMergeRequest,labels,mergeable,headRefName)
+            --json number,body,title,author,commits,files,isDraft,isCrossRepository,autoMergeRequest,labels,mergeable,headRefName)
 
           blocker_refs=$(python3 .fermix-control-plane/scripts/auto_merge_policy.py \
             --pr-json "$pr_json" \
