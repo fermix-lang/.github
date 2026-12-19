@@ -11,6 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -218,6 +219,11 @@ def verify_action_tag_pins(
     errors: list[str] = []
     warnings: list[str] = []
     cache: dict[str, TagMap | None] = {}
+    unique_repos = list(dict.fromkeys(repo for _, _, repo, _, _ in tasks))
+    if len(unique_repos) > 1 and fetcher is _fetch_upstream_tags:
+        with ThreadPoolExecutor(max_workers=min(8, len(unique_repos))) as pool:
+            fetched = list(pool.map(fetcher, unique_repos))
+        cache.update(zip(unique_repos, fetched, strict=True))
 
     for rel, lineno, repo, pin, tag in tasks:
         if repo not in cache:

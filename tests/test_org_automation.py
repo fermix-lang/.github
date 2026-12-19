@@ -518,6 +518,14 @@ class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
         self.assertIn("workflow_call:", pr_gov)
         self.assertIn("verify_governance.py --pr-only", pr_gov)
         self.assertIn("sync_issue_checklist.py --dry-run --strict", pr_gov)
+        self.assertIn("fetch-depth: 2", pr_gov)
+        self.assertIn("id: changes", pr_gov)
+        self.assertIn("workflows_changed=", pr_gov)
+        self.assertIn("hooks_changed=", pr_gov)
+        self.assertIn("steps.changes.outputs.workflows_changed == 'true'", pr_gov)
+        self.assertIn("steps.changes.outputs.hooks_changed == 'true'", pr_gov)
+        self.assertIn("failing closed", pr_gov)
+        self.assertNotIn("${{ env.HOME }}", pr_gov)
 
         refresh_wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
             encoding="utf-8"
