@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -422,6 +423,270 @@ class AutoMergePolicyTests(unittest.TestCase):
         self.assertIn("--disable-auto", wf)
         self.assertIn("headRefName", wf)
         self.assertIn("author,commits,files", wf)
+        self.assertIn('--repo "$REPO"', wf)
+        self.assertIn("--tests-diff-file", wf)
+        self.assertIn("gh pr diff", wf)
+
+    def test_control_plane_blocks_protected_rule_gate_and_unknown_paths(self) -> None:
+        protected_cases = [
+            ".github/workflows/ci.yml",
+            ".github/workflows/_reusable-auto-merge.yml",
+            "scripts/auto_merge_policy.py",
+            "scripts/verify_governance.py",
+            "CODEOWNERS",
+            "pyproject.toml",
+            "uv.lock",
+            "governance/policy.json",
+            "AGENTS.md",
+            "../.github/workflows/ci.yml",
+        ]
+        for path in protected_cases:
+            d_on = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=True,
+                labels=[],
+                changed_files=[path],
+                repository="fermix-lang/.github",
+            )
+            self.assertFalse(d_on.eligible, msg=path)
+            self.assertEqual(d_on.action, "disable", msg=path)
+            self.assertIn("human review", d_on.reason, msg=path)
+
+            d_off = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=False,
+                labels=[],
+                changed_files=[path],
+                repository="fermix-lang/.github",
+            )
+            self.assertFalse(d_off.eligible, msg=path)
+            self.assertEqual(d_off.action, "noop", msg=path)
+
+        # Missing or empty file list fails closed in control-plane mode
+        empty_or_missing_files: tuple[list[str] | None, ...] = (None, [])
+        for files in empty_or_missing_files:
+            decision = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=True,
+                labels=[],
+                changed_files=files,
+                control_plane_mode=True,
+            )
+            self.assertFalse(decision.eligible, msg=str(files))
+            self.assertEqual(decision.action, "disable", msg=str(files))
+
+    def test_control_plane_allows_safe_config_and_docs(self) -> None:
+        safe_sets = [
+            ["README.md"],
+            ["README.zh-CN.md"],
+            ["profile/README.md"],
+            ["docs/guide.md", "docs/notes/overview.md"],
+            ["PULL_REQUEST_TEMPLATE.md"],
+            ["CONTRIBUTING.md", "SUPPORT.md", "CODE_OF_CONDUCT.md", "FUNDING.yml"],
+        ]
+        for files in safe_sets:
+            decision = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=False,
+                labels=[],
+                changed_files=files,
+                repository="fermix-lang/.github",
+            )
+            self.assertTrue(decision.eligible, msg=str(files))
+            self.assertEqual(decision.action, "enable", msg=str(files))
+            self.assertIn("control-plane safe", decision.reason, msg=str(files))
+
+        # Blocking label still blocks safe docs PR
+        blocked = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=True,
+            labels=["do-not-merge"],
+            changed_files=["README.md"],
+            repository="fermix-lang/.github",
+        )
+        self.assertFalse(blocked.eligible)
+        self.assertEqual(blocked.action, "disable")
+        self.assertEqual(blocked.blocking_labels, ("do-not-merge",))
+
+    def test_control_plane_allows_additive_tests_only(self) -> None:
+        additive_diff = (
+            "diff --git a/tests/test_example.py b/tests/test_example.py\n"
+            "--- a/tests/test_example.py\n"
+            "+++ b/tests/test_example.py\n"
+            "@@ -1,3 +1,7 @@\n"
+            " def test_existing():\n"
+            "     assert True\n"
+            "+\n"
+            "+def test_new_case():\n"
+            "+    assert 1 + 1 == 2\n"
+        )
+        decision = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=[],
+            changed_files=["tests/test_example.py"],
+            repository="fermix-lang/.github",
+            tests_diff=additive_diff,
+        )
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.action, "enable")
+
+        # Removing an assertion line in README.md must NOT trigger tests/** rejection
+        mixed_diff = (
+            "diff --git a/README.md b/README.md\n"
+            "--- a/README.md\n"
+            "+++ b/README.md\n"
+            "@@ -1,2 +1,1 @@\n"
+            "-assert example_doc_line\n"
+            "diff --git a/tests/test_example.py b/tests/test_example.py\n"
+            "--- a/tests/test_example.py\n"
+            "+++ b/tests/test_example.py\n"
+            "@@ -1,2 +1,4 @@\n"
+            "+def test_extra():\n"
+            "+    assert True\n"
+        )
+        mixed_decision = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=[],
+            changed_files=["README.md", "tests/test_example.py"],
+            repository="fermix-lang/.github",
+            tests_diff=mixed_diff,
+        )
+        self.assertTrue(mixed_decision.eligible)
+        self.assertEqual(mixed_decision.action, "enable")
+
+    def test_control_plane_blocks_deleted_or_unverified_tests(self) -> None:
+        # Missing diff for tests/** fails closed
+        no_diff = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=True,
+            labels=[],
+            changed_files=["tests/test_auto_merge_policy.py"],
+            repository="fermix-lang/.github",
+            tests_diff=None,
+        )
+        self.assertFalse(no_diff.eligible)
+        self.assertEqual(no_diff.action, "disable")
+
+        bad_diffs = [
+            (
+                "removed-assert",
+                "diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n"
+                "+++ b/tests/test_a.py\n"
+                "-    assert x == 1\n"
+                "+    assert x >= 0\n",
+            ),
+            (
+                "removed-unittest-assert",
+                "diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n"
+                "+++ b/tests/test_a.py\n"
+                "-        self.assertEqual(a, b)\n",
+            ),
+            (
+                "removed-test-def",
+                "diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n"
+                "+++ b/tests/test_a.py\n"
+                "-    def test_important(self) -> None:\n",
+            ),
+            (
+                "removed-async-test-def",
+                "diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- a/tests/test_a.py\n"
+                "+++ b/tests/test_a.py\n"
+                "-async def test_async_case():\n",
+            ),
+        ]
+        for label, diff_text in bad_diffs:
+            decision = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=True,
+                labels=[],
+                changed_files=["tests/test_a.py"],
+                repository="fermix-lang/.github",
+                tests_diff=diff_text,
+            )
+            self.assertFalse(decision.eligible, msg=label)
+            self.assertEqual(decision.action, "disable", msg=label)
+
+    def test_non_control_plane_repo_unchanged(self) -> None:
+        wf_decision = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=["review:standard"],
+            changed_files=[".github/workflows/ci.yml", "src/main.rs"],
+            repository="fermix-lang/fermix",
+        )
+        self.assertTrue(wf_decision.eligible)
+        self.assertEqual(wf_decision.action, "enable")
+
+        seed_decision = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=["seed-break-glass"],
+            mergeable_state="MERGEABLE",
+            head_ref_name="chore/seed-refresh",
+            title="chore(seed): refresh bootstrap/seed/fermix1.c",
+            author_login="github-actions[bot]",
+            commit_authors=["github-actions[bot]"],
+            changed_files=["bootstrap/seed/fermix1.c"],
+            repository="fermix-lang/fermix",
+        )
+        self.assertTrue(seed_decision.eligible)
+        self.assertEqual(seed_decision.action, "enable")
+
+    def test_cli_control_plane_with_tests_diff_file(self) -> None:
+        pr_json = json.dumps(
+            {
+                "number": 42,
+                "body": "Tracking: none",
+                "isDraft": False,
+                "isCrossRepository": False,
+                "autoMergeRequest": {"mergeMethod": "SQUASH"},
+                "labels": [],
+                "mergeable": "MERGEABLE",
+                "headRefName": "test/weaken-check",
+                "files": [{"path": "tests/test_auto_merge_policy.py"}],
+            }
+        )
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".diff") as tf:
+            tf.write(
+                "diff --git a/tests/test_auto_merge_policy.py b/tests/test_auto_merge_policy.py\n"
+                "--- a/tests/test_auto_merge_policy.py\n"
+                "+++ b/tests/test_auto_merge_policy.py\n"
+                "-        self.assertTrue(decision.eligible)\n"
+            )
+            tf.flush()
+            buf = StringIO()
+            with redirect_stdout(buf):
+                rc = amp.main(
+                    [
+                        "--pr-json",
+                        pr_json,
+                        "--repo",
+                        "fermix-lang/.github",
+                        "--tests-diff-file",
+                        tf.name,
+                    ]
+                )
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertFalse(payload["eligible"])
+        self.assertEqual(payload["action"], "disable")
 
 
 if __name__ == "__main__":

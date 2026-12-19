@@ -72,9 +72,25 @@ jobs:
             fi
           done
 
+          tests_diff_args=()
+          if [[ "$REPO" == ".github" || "$REPO" == */.github ]]; then
+            touches_tests=$(printf '%s' "$pr_json" | python3 -c 'import json,re,sys; files=json.load(sys.stdin).get("files") or []; print("true" if any(re.sub(r"^(\./)+", "", str(f.get("path","") if isinstance(f,dict) else f).strip().replace("\\","/")).startswith("tests/") for f in files) else "false")')
+            if [ "$touches_tests" = "true" ]; then
+              tests_diff_file="$(mktemp)"
+              trap 'rm -f "$tests_diff_file"' EXIT
+              if gh pr diff "$PR_NUMBER" --repo "$REPO" > "$tests_diff_file"; then
+                tests_diff_args=(--tests-diff-file "$tests_diff_file")
+              else
+                echo "::warning::Failed to fetch PR diff for tests/**; failing closed."
+              fi
+            fi
+          fi
+
           decision_json=$(python3 .fermix-control-plane/scripts/auto_merge_policy.py \
             --pr-json "$pr_json" \
-            --open-blockers "$open_blockers")
+            --open-blockers "$open_blockers" \
+            --repo "$REPO" \
+            ${tests_diff_args[@]+"${tests_diff_args[@]}"})
           echo "Auto-merge decision for PR #${PR_NUMBER}: ${decision_json}"
 
           action=$(printf '%s' "$decision_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["action"])')
