@@ -296,10 +296,13 @@ class VerifyGovernanceTests(unittest.TestCase):
         self.assertIn("https://api.github.com/repos/fermix-lang/.github/dispatches", wf)
         self.assertIn("github.repository_owner == 'fermix-lang'", wf)
 
-    def test_pr_metadata_accepts_plain_zh_heading_before_summary(self) -> None:
+    def test_pr_metadata_rejects_legacy_plain_zh_heading_without_details(self) -> None:
         body = "## 简体中文\n\n摘要\n\n## Summary\n\nSummary.\n\n## Verification\n\n- [x] Tested\n"
         errors = gov.check_pr_metadata("docs(profile): update roadmap", body, "3y3y3y-huaiji")
-        self.assertEqual(errors, [])
+        self.assertTrue(
+            any("<details><summary>简体中文</summary>" in err for err in errors),
+            errors,
+        )
 
     def test_pr_metadata_accepts_cross_repo_tracking_shorthand(self) -> None:
         for ref in (
@@ -312,7 +315,7 @@ class VerifyGovernanceTests(unittest.TestCase):
             "(fermix-lang/fermix#123)",
         ):
             body = (
-                "## 简体中文\n\n摘要\n\n## Summary\n\n"
+                "<details>\n<summary>简体中文</summary>\n\n摘要\n\n</details>\n\n## Summary\n\n"
                 f"Cross-repo fix ({ref}).\n\n## Verification\n\n- [x] Tested\n"
             )
             errors = gov.check_pr_metadata(
@@ -321,7 +324,7 @@ class VerifyGovernanceTests(unittest.TestCase):
             self.assertEqual(errors, [], f"expected acceptance for {ref!r}")
 
         bad_body = (
-            "## 简体中文\n\n摘要\n\n## Summary\n\n"
+            "<details>\n<summary>简体中文</summary>\n\n摘要\n\n</details>\n\n## Summary\n\n"
             "Refs other-org/fermix#123\n\n## Verification\n\n- [x] Tested\n"
         )
         bad_errors = gov.check_pr_metadata(
