@@ -688,6 +688,61 @@ class AutoMergePolicyTests(unittest.TestCase):
         self.assertFalse(payload["eligible"])
         self.assertEqual(payload["action"], "disable")
 
+    def test_clean_ready_helpers_and_cli(self) -> None:
+        green_checks = [
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SKIPPED"},
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "NEUTRAL"},
+            {"__typename": "StatusContext", "state": "SUCCESS"},
+        ]
+        self.assertTrue(amp.all_status_checks_green(green_checks))
+        self.assertTrue(
+            amp.is_pr_clean_and_green(
+                {"mergeStateStatus": "CLEAN", "statusCheckRollup": green_checks}
+            )
+        )
+        self.assertFalse(
+            amp.is_pr_clean_and_green(
+                {"mergeStateStatus": "BLOCKED", "statusCheckRollup": green_checks}
+            )
+        )
+
+        non_green_cases: list[object] = [
+            None,
+            [],
+            [{"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": ""}],
+            [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE"}],
+            [{"__typename": "StatusContext", "state": "PENDING"}],
+            [{"__typename": "StatusContext", "state": "FAILURE"}],
+        ]
+        for case in non_green_cases:
+            self.assertFalse(amp.all_status_checks_green(case), msg=str(case))
+            self.assertFalse(
+                amp.is_pr_clean_and_green({"mergeStateStatus": "CLEAN", "statusCheckRollup": case}),
+                msg=str(case),
+            )
+
+        ready_json = json.dumps({"mergeStateStatus": "CLEAN", "statusCheckRollup": green_checks})
+        buf_ok = StringIO()
+        with redirect_stdout(buf_ok):
+            self.assertEqual(amp.main(["--pr-json", ready_json, "--check-clean-ready"]), 0)
+        self.assertEqual(buf_ok.getvalue().strip(), "true")
+
+        pending_json = json.dumps({"mergeStateStatus": "CLEAN", "statusCheckRollup": []})
+        buf_fail = StringIO()
+        with redirect_stdout(buf_fail):
+            self.assertEqual(amp.main(["--pr-json", pending_json, "--check-clean-ready"]), 1)
+        self.assertEqual(buf_fail.getvalue().strip(), "false")
+
+    def test_reusable_workflow_clean_status_fallback(self) -> None:
+        wf = (ROOT / ".github" / "workflows" / "_reusable-auto-merge.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("mergeStateStatus,statusCheckRollup", wf)
+        self.assertIn("--check-clean-ready", wf)
+        self.assertIn('grep -qi "clean status"', wf)
+        self.assertIn('gh pr merge "$PR_NUMBER" --repo "$REPO" --squash', wf)
+
 
 if __name__ == "__main__":
     unittest.main()
