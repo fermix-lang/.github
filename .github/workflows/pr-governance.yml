@@ -124,6 +124,15 @@ jobs:
         if: inputs.check_workflows && (steps.changes.outputs.workflows_changed == 'true' || steps.changes.outputs.hooks_changed == 'true')
         run: python3 .fermix-control-plane/scripts/verify_governance.py --check-workflows .
 
+      - name: Check child repository license & trademark hygiene
+        if: inputs.run_actionlint || inputs.check_workflows
+        run: |
+          if [ -f "README.md" ]; then
+            python3 .fermix-control-plane/scripts/verify_governance.py --repo-hygiene .
+          else
+            echo "No README.md at repo root; skipping child-repo license & trademark hygiene check."
+          fi
+
       - name: Run actionlint on caller workflows
         if: inputs.run_actionlint && steps.changes.outputs.workflows_changed == 'true'
         run: |

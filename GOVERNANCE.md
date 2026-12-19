@@ -25,7 +25,7 @@ As external contributors become regular maintainers of the compiler, standard li
 4. **Two-Tier SSOT & Drift Governance**:
    - **CI/CD Hard Gates**: Every repository mechanically enforces its own local SSOT invariants in CI (`SPEC.md` diagnostics & ABI version ↔ `README*.md`, `bootstrap/stage1/` CLI & stdlib inventory, `wheels/` & `kernel/src/` inventories, relative link hygiene, and commit-SHA Action pinning).
    - **Cross-Repo SSOT Soft Governance**: Cross-repository live counts and milestones are refreshed automatically into `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks via `sync_org_profile.py` (`org-sync.yml`), paired with `sync_roadmap_drift.py` and PR checklist sync to surface drift early without blocking sibling-repo merges.
-5. **Dual Licensing**: Repositories under `fermix-lang` are dual-licensed under **Apache-2.0 OR MulanPSL-2.0** unless explicitly stated otherwise.
+5. **Dual Licensing**: Repositories under `fermix-lang` are dual-licensed under **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** unless explicitly stated otherwise.
 
 ## Sponsorship & Non-SLA Disclaimer
 
@@ -57,5 +57,5 @@ As external contributors become regular maintainers of the compiler, standard li
 4. **双层 SSOT 与防漂移治理（硬约束 + 软约束联动）**：
    - **CI/CD 硬约束**：各仓库在 CI 中机械锁死本地单一真源（`SPEC.md` 错误码与 ABI 版本 ↔ `README*.md`、`bootstrap/stage1/` CLI 与标准库清单、`wheels/` 与 `kernel/src/` 清单、本地链接有效性及 Actions SHA 锁定）。
    - **跨仓 SSOT 软约束**：跨仓库实时指标与路线图状态通过 `sync_org_profile.py`（`org-sync.yml`）自动刷新至 `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` 托管区块，并配合 `sync_roadmap_drift.py` 与 PR checklist 同步及时暴露文档漂移，避免阻塞兄弟仓库合入。
-5. **双协议发布**：除非另有说明，`fermix-lang` 下仓库统一采用 **Apache-2.0 OR MulanPSL-2.0** 双协议开源。
+5. **双协议发布**：除非另有说明，`fermix-lang` 下仓库统一采用 **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** 双协议开源。
 6. **赞助与免责声明**：Ko-fi / 爱发电赞助仅用于开源基础设施与长期维护；软件与规范按“现状”提供，不附带商业 SLA 承诺。

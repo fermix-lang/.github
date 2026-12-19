@@ -119,7 +119,9 @@ def _make_issue(
         "labels": [{"name": lbl} for lbl in (labels or [])],
     }
     if is_pr:
-        payload["pull_request"] = {"url": "https://api.github.com/repos/fermix-lang/fermix-os/pulls/62"}
+        payload["pull_request"] = {
+            "url": "https://api.github.com/repos/fermix-lang/fermix-os/pulls/62"
+        }
     return payload
 
 
@@ -235,6 +237,7 @@ class VerifyGovernanceAgentReadyClosingRefsTests(unittest.TestCase):
     def test_open_non_agent_ready_issue_passes(self) -> None:
         for labels in (["human:architecture"], []):
             with self.subTest(labels=labels):
+
                 def fetcher(
                     _r: str,
                     _n: int,
@@ -334,6 +337,84 @@ class VerifyGovernanceAgentReadyClosingRefsTests(unittest.TestCase):
             pr_body=body,
         )
         self.assertEqual(errors, [])
+
+
+class VerifyGovernanceLicenseAndTrademarkHygieneTests(unittest.TestCase):
+    def test_accepts_full_spdx_expression_in_org_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "TRADEMARK.md").write_text(
+                "Dual-licensed under Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0.\n",
+                encoding="utf-8",
+            )
+            (root / "README.md").write_text("# Org\n", encoding="utf-8")
+            (root / "CONTRIBUTING.md").write_text(
+                "Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0\n",
+                encoding="utf-8",
+            )
+            pkg = root / "editor" / "package.json"
+            pkg.parent.mkdir(parents=True)
+            pkg.write_text(
+                '{"license": "Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0"}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(gov.check_license_and_trademark_hygiene(root), [])
+
+    def test_rejects_bare_spdx_across_target_files_and_package_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "TRADEMARK.md").write_text("Apache-2.0 OR MulanPSL-2.0\n", encoding="utf-8")
+            (root / "README.md").write_text(
+                f"See {gov.TRADEMARK_POLICY_URL}\nApache-2.0 OR MulanPSL-2.0\n",
+                encoding="utf-8",
+            )
+            (root / "CONTRIBUTING.md").write_text("Apache-2.0 OR MulanPSL-2.0\n", encoding="utf-8")
+            (root / "CITATION.cff").write_text(
+                "license: Apache-2.0 OR MulanPSL-2.0\n", encoding="utf-8"
+            )
+            pkg = root / "ext" / "package.json"
+            pkg.parent.mkdir(parents=True)
+            pkg.write_text('{"license": "Apache-2.0 OR MulanPSL-2.0"}\n', encoding="utf-8")
+            # node_modules should be ignored
+            nm = root / "node_modules" / "dep" / "package.json"
+            nm.parent.mkdir(parents=True)
+            nm.write_text('{"license": "Apache-2.0 OR MulanPSL-2.0"}\n', encoding="utf-8")
+
+            errors = gov.check_license_and_trademark_hygiene(root)
+            self.assertEqual(len(errors), 5)
+            joined = "\n".join(errors)
+            for rel in (
+                "TRADEMARK.md:1:",
+                "README.md:2:",
+                "CONTRIBUTING.md:1:",
+                "CITATION.cff:1:",
+                "ext/package.json:1:",
+            ):
+                self.assertIn(rel, joined)
+            self.assertNotIn("node_modules", joined)
+
+    def test_child_repo_passes_when_bilingual_readmes_link_trademark_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            link = gov.TRADEMARK_POLICY_URL
+            (root / "README.md").write_text(
+                f"# Child\n[Trademark Policy]({link})\n", encoding="utf-8"
+            )
+            (root / "README.zh-CN.md").write_text(
+                f"# 子仓库\n[商标规范]({link})\n", encoding="utf-8"
+            )
+            self.assertEqual(gov.check_license_and_trademark_hygiene(root), [])
+
+    def test_child_repo_rejects_missing_trademark_link_in_readmes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("# Child\nNo link here.\n", encoding="utf-8")
+            (root / "README.zh-CN.md").write_text("# 子仓库\n这里也没有链接。\n", encoding="utf-8")
+            errors = gov.check_license_and_trademark_hygiene(root)
+            self.assertEqual(len(errors), 2)
+            self.assertIn("README.md:", errors[0])
+            self.assertIn("README.zh-CN.md:", errors[1])
+            self.assertIn(gov.TRADEMARK_POLICY_URL, errors[0])
 
 
 if __name__ == "__main__":
