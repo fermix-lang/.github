@@ -807,5 +807,231 @@ class DominoV2SchedulerTests(unittest.TestCase):
         self.assertIn("--with-reason", wf)
 
 
+class DominoV2RootAgingTests(unittest.TestCase):
+    SAMPLE_ROUTES = DominoV2SchedulerTests.SAMPLE_ROUTES
+
+    def test_count_consecutive_fast_merges_stops_at_root_or_empty(self) -> None:
+        self.assertEqual(refresh.DEFAULT_ROOT_AGING_THRESHOLD, 3)
+        self.assertEqual(refresh.count_consecutive_fast_merges([], self.SAMPLE_ROUTES), 0)
+        self.assertEqual(refresh.count_consecutive_fast_merges([["docs/a.md"]], None), 0)
+        self.assertEqual(
+            refresh.count_consecutive_fast_merges(
+                [
+                    ["docs/a.md"],
+                    ["tools/fmt.rs"],
+                    ["examples/hello.fx"],
+                    ["runtime/rt.c"],
+                    ["docs/b.md"],
+                ],
+                self.SAMPLE_ROUTES,
+            ),
+            3,
+        )
+        # Empty commit stops the streak immediately.
+        self.assertEqual(
+            refresh.count_consecutive_fast_merges(
+                [["docs/a.md"], ["tools/fmt.rs"], [], ["docs/b.md"]],
+                self.SAMPLE_ROUTES,
+            ),
+            2,
+        )
+
+    def test_count_consecutive_fast_merges_git_parses_log_and_handles_failure(self) -> None:
+        fake_log = "\n".join(
+            [
+                "__COMMIT__1111111111111111111111111111111111111111",
+                "docs/one.md",
+                "",
+                "__COMMIT__2222222222222222222222222222222222222222",
+                "tools/cli.rs",
+                "__COMMIT__3333333333333333333333333333333333333333",
+                "examples/demo.fx",
+                "__COMMIT__4444444444444444444444444444444444444444",
+                "bootstrap/stage1/main.c",
+            ]
+        )
+
+        def ok_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            self.assertEqual(cmd[:2], ["git", "log"])
+            self.assertIn("--first-parent", cmd)
+            self.assertIn("--name-only", cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=fake_log, stderr="")
+
+        self.assertEqual(
+            refresh.count_consecutive_fast_merges_git(
+                "origin/main",
+                self.SAMPLE_ROUTES,
+                run_cmd=ok_run,
+            ),
+            3,
+        )
+
+        def fail_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="unknown rev")
+
+        self.assertEqual(
+            refresh.count_consecutive_fast_merges_git(
+                "origin/main",
+                self.SAMPLE_ROUTES,
+                run_cmd=fail_run,
+            ),
+            0,
+        )
+
+    def test_root_promoted_at_threshold_strictly_batch_size_one(self) -> None:
+        prs = [
+            _make_pr(10, auto_merge=True),  # docs_only
+            _make_pr(11, auto_merge=True),  # leaf
+            _make_pr(20, auto_merge=False),  # root, no auto-merge
+            _make_pr(21, auto_merge=True),  # root, auto-merge -> top root
+            _make_pr(22, auto_merge=True),  # root, auto-merge, higher PR number
+        ]
+        changed = {
+            10: ["docs/a.md"],
+            11: ["tools/fmt.rs"],
+            20: ["runtime/a.c"],
+            21: ["bootstrap/b.c"],
+            22: ["std/c.fx"],
+        }
+        plan = refresh.select_domino_plan(
+            prs,
+            max_domino_refreshes=3,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+            max_leaf_batch=4,
+            leaf_batch_mode=True,
+            consecutive_fast_merges=3,
+            root_aging_threshold=3,
+        )
+        self.assertEqual(plan.selected, (21,))
+        self.assertEqual(plan.reason, "root-aging-promoted")
+        self.assertEqual(plan.tiers[21], "root")
+
+    def test_no_promotion_below_threshold_or_when_disabled(self) -> None:
+        prs = [_make_pr(10), _make_pr(20)]
+        changed = {
+            10: ["docs/a.md"],
+            20: ["runtime/a.c"],
+        }
+        below = refresh.select_domino_plan(
+            prs,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+            consecutive_fast_merges=2,
+            root_aging_threshold=3,
+        )
+        self.assertEqual(below.selected, (10,))
+        self.assertEqual(below.reason, "docs_only-single")
+
+        disabled = refresh.select_domino_plan(
+            prs,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+            consecutive_fast_merges=10,
+            root_aging_threshold=0,
+        )
+        self.assertEqual(disabled.selected, (10,))
+        self.assertEqual(disabled.reason, "docs_only-single")
+
+    def test_root_in_flight_takes_precedence_over_aging(self) -> None:
+        inflight_root = _make_pr(
+            15,
+            merge_state="CLEAN",
+            status_check_rollup=[{"status": "IN_PROGRESS", "conclusion": ""}],
+        )
+        behind_root = _make_pr(20, merge_state="BEHIND")
+        behind_docs = _make_pr(21, merge_state="BEHIND")
+        plan = refresh.select_domino_plan(
+            [inflight_root, behind_root, behind_docs],
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr={
+                15: ["bootstrap/a.c"],
+                20: ["runtime/b.c"],
+                21: ["docs/c.md"],
+            },
+            consecutive_fast_merges=5,
+            root_aging_threshold=3,
+        )
+        self.assertEqual(plan.selected, ())
+        self.assertEqual(plan.reason, "root-in-flight")
+
+    def test_falls_back_to_fast_prs_when_no_root_pr_queued(self) -> None:
+        prs = [_make_pr(10), _make_pr(11)]
+        changed = {
+            10: ["docs/a.md"],
+            11: ["tools/fmt.rs"],
+        }
+        plan = refresh.select_domino_plan(
+            prs,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+            max_leaf_batch=3,
+            leaf_batch_mode=True,
+            consecutive_fast_merges=5,
+            root_aging_threshold=3,
+        )
+        self.assertEqual(plan.selected, (10, 11))
+        self.assertEqual(plan.reason, "leaf-batch")
+
+    def test_cli_aging_flags_and_workflow_wiring(self) -> None:
+        payload = {
+            "prs": [_make_pr(10), _make_pr(20)],
+            "ci_routes": self.SAMPLE_ROUTES,
+            "changed_files_by_pr": {
+                "10": ["docs/a.md"],
+                "20": ["runtime/a.c"],
+            },
+        }
+        buf = io.StringIO()
+        with (
+            patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
+            redirect_stdout(buf),
+        ):
+            rc = refresh.main(
+                [
+                    "--select-domino",
+                    "--with-reason",
+                    "--consecutive-fast-merges",
+                    "3",
+                    "--root-aging-threshold",
+                    "3",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["selected"], [20])
+        self.assertEqual(out["reason"], "root-aging-promoted")
+
+        # --count-fast-merges-ref triggers count_consecutive_fast_merges_git
+        buf2 = io.StringIO()
+        with (
+            patch.object(refresh, "count_consecutive_fast_merges_git", return_value=4) as mock_cnt,
+            patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
+            redirect_stdout(buf2),
+        ):
+            rc2 = refresh.main(
+                [
+                    "--select-domino",
+                    "--with-reason",
+                    "--count-fast-merges-ref",
+                    "origin/main",
+                    "--root-aging-threshold",
+                    "3",
+                ]
+            )
+        self.assertEqual(rc2, 0)
+        mock_cnt.assert_called_once_with("origin/main", self.SAMPLE_ROUTES)
+        out2 = json.loads(buf2.getvalue())
+        self.assertEqual(out2["selected"], [20])
+        self.assertEqual(out2["reason"], "root-aging-promoted")
+
+        wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("root_aging_threshold:", wf)
+        self.assertIn("--count-fast-merges-ref", wf)
+        self.assertIn("--root-aging-threshold", wf)
+
+
 if __name__ == "__main__":
     unittest.main()

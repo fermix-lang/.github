@@ -153,6 +153,7 @@ TIER_PRIORITY: dict[str, int] = {
     "leaf": 1,
     "root": 2,
 }
+DEFAULT_ROOT_AGING_THRESHOLD = 3
 
 FAILING_CHECK_CONCLUSIONS: frozenset[str] = frozenset(
     {
@@ -1049,6 +1050,72 @@ def select_git_fetch_candidates(
     return tuple(sorted(set(candidates)))
 
 
+def count_consecutive_fast_merges(
+    commit_file_lists: Sequence[Sequence[str]],
+    ci_routes: Mapping[str, Any] | None,
+) -> int:
+    """Count consecutive recent commits classified as `docs_only` or `leaf`.
+
+    Stops at the first `root` commit or empty commit (or immediately returns 0 when
+    `ci_routes` is missing).
+    """
+    if ci_routes is None:
+        return 0
+    count = 0
+    for files in commit_file_lists:
+        if not files:
+            break
+        tier, _ = classify_pr_tier_and_lanes(files, ci_routes)
+        if tier in {"docs_only", "leaf"}:
+            count += 1
+        else:
+            break
+    return count
+
+
+def count_consecutive_fast_merges_git(
+    base_ref: str,
+    ci_routes: Mapping[str, Any] | None,
+    max_commits: int = 10,
+    *,
+    run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> int:
+    """Count consecutive recent `docs_only`/`leaf` first-parent commits on `base_ref`."""
+    if not base_ref or max_commits <= 0 or ci_routes is None:
+        return 0
+    cmd = [
+        "git",
+        "log",
+        "-n",
+        str(max_commits),
+        "--first-parent",
+        "--name-only",
+        "--pretty=format:__COMMIT__%H",
+        base_ref,
+    ]
+    proc = run_cmd(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        return 0
+
+    commit_file_lists: list[list[str]] = []
+    current_files: list[str] = []
+    in_commit = False
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.strip()
+        if line.startswith("__COMMIT__"):
+            if in_commit:
+                commit_file_lists.append(current_files)
+            current_files = []
+            in_commit = True
+            continue
+        if in_commit and line:
+            current_files.append(line)
+    if in_commit:
+        commit_file_lists.append(current_files)
+
+    return count_consecutive_fast_merges(commit_file_lists, ci_routes)
+
+
 def select_domino_plan(
     prs: Sequence[Mapping[str, Any]],
     open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
@@ -1059,8 +1126,10 @@ def select_domino_plan(
     changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
     max_leaf_batch: int | None = None,
     leaf_batch_mode: bool = False,
+    consecutive_fast_merges: int = 0,
+    root_aging_threshold: int = DEFAULT_ROOT_AGING_THRESHOLD,
 ) -> DominoSelection:
-    """Select next Domino refresh target(s) with lane priority, failover, and leaf batching.
+    """Select next Domino refresh target(s) with lane priority, aging, failover, and leaf batching.
 
     1. Applies the 5-condition `seed-refresh` exemption before skipping blocking labels.
     2. Checks up-to-date eligible open PRs: if any Root PR has active checks (and zero
@@ -1068,7 +1137,12 @@ def select_domino_plan(
        up-to-date PRs do NOT block advancement (head-failure failover).
     3. Sorts eligible `BEHIND` PRs by `(tier_rank, not auto_merge, pr_number)` so
        `docs_only` (0) and `leaf` (1) drain before `root` (2).
-    4. When `leaf_batch_mode` is True (or `max_leaf_batch > 1`) and the top candidate is
+    4. Anti-starvation aging: if `root_aging_threshold > 0` and
+       `consecutive_fast_merges >= root_aging_threshold` and at least one eligible
+       `BEHIND` Root PR exists, promotes the top eligible `BEHIND` Root PR
+       (strictly `batch_size = 1`, ordered by `(not auto_merge, pr_number)`) with
+       `reason="root-aging-promoted"`.
+    5. When `leaf_batch_mode` is True (or `max_leaf_batch > 1`) and the top candidate is
        `docs_only` or `leaf`, greedily selects up to `max_leaf_batch` pairwise
        file-disjoint AND lane-disjoint Leaf/Docs PRs. Root PRs remain `batch_size = 1`.
     """
@@ -1146,6 +1220,21 @@ def select_domino_plan(
         )
 
     behind_candidates.sort()
+
+    if root_aging_threshold > 0 and consecutive_fast_merges >= root_aging_threshold:
+        root_candidates = [
+            pr_num
+            for _, _, pr_num in behind_candidates
+            if tiers_map.get(pr_num, "root") == "root"
+        ]
+        if root_candidates:
+            return DominoSelection(
+                selected=(root_candidates[0],),
+                reason="root-aging-promoted",
+                tiers=tiers_map,
+                lanes=lanes_map,
+            )
+
     use_leaf_batch = leaf_batch_mode or (max_leaf_batch is not None and max_leaf_batch > 1)
     if not use_leaf_batch:
         selected = tuple(pr_num for _, _, pr_num in behind_candidates[:max_domino_refreshes])
@@ -1203,6 +1292,8 @@ def select_domino_refresh_targets(
     changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
     max_leaf_batch: int | None = None,
     leaf_batch_mode: bool = False,
+    consecutive_fast_merges: int = 0,
+    root_aging_threshold: int = DEFAULT_ROOT_AGING_THRESHOLD,
 ) -> tuple[int, ...]:
     """Select at most `max_domino_refreshes` eligible BEHIND PRs in deterministic Domino order.
 
@@ -1217,6 +1308,8 @@ def select_domino_refresh_targets(
         changed_files_by_pr=changed_files_by_pr,
         max_leaf_batch=max_leaf_batch,
         leaf_batch_mode=leaf_batch_mode,
+        consecutive_fast_merges=consecutive_fast_merges,
+        root_aging_threshold=root_aging_threshold,
     ).selected
 
 
@@ -1430,6 +1523,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ci-routes", default="")
     parser.add_argument("--max-leaf-batch", type=int, default=None)
     parser.add_argument("--leaf-batch-mode", action="store_true")
+    parser.add_argument("--consecutive-fast-merges", type=int, default=None)
+    parser.add_argument(
+        "--root-aging-threshold",
+        type=int,
+        default=DEFAULT_ROOT_AGING_THRESHOLD,
+    )
+    parser.add_argument("--count-fast-merges-ref", default="")
     parser.add_argument("--with-reason", action="store_true")
     args = parser.parse_args(argv)
 
@@ -1552,6 +1652,22 @@ def main(argv: list[str] | None = None) -> int:
         leaf_batch_mode = bool(
             (isinstance(payload, dict) and payload.get("leaf_batch_mode")) or args.leaf_batch_mode
         )
+        root_aging_threshold = (
+            int(payload["root_aging_threshold"])
+            if isinstance(payload, dict) and payload.get("root_aging_threshold") is not None
+            else args.root_aging_threshold
+        )
+        if isinstance(payload, dict) and payload.get("consecutive_fast_merges") is not None:
+            consecutive_fast_merges = int(payload["consecutive_fast_merges"])
+        elif args.consecutive_fast_merges is not None:
+            consecutive_fast_merges = args.consecutive_fast_merges
+        elif args.count_fast_merges_ref:
+            consecutive_fast_merges = count_consecutive_fast_merges_git(
+                args.count_fast_merges_ref,
+                ci_routes,
+            )
+        else:
+            consecutive_fast_merges = 0
         with_reason = bool(
             (isinstance(payload, dict) and payload.get("with_reason")) or args.with_reason
         )
@@ -1565,6 +1681,8 @@ def main(argv: list[str] | None = None) -> int:
             changed_files_by_pr=changed_files_by_pr,
             max_leaf_batch=max_leaf_batch,
             leaf_batch_mode=leaf_batch_mode,
+            consecutive_fast_merges=consecutive_fast_merges,
+            root_aging_threshold=root_aging_threshold,
         )
         if with_reason:
             print(
