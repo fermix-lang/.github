@@ -78,16 +78,15 @@ Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public
 
 #### Ecosystem Live Snapshot (SSOT)
 
-- **Release & Compiler ABI**: `v1.0.0-beta.1` · `ABI v1.0.0-beta.1 (1.0.0-beta.1)` (`"FMX1"`) · `2` Stage-1 stdlib modules (`bootstrap/stage1/stdlib_*.fmx`)
+- **Release & Compiler ABI**: `1.0.0-beta.2` · `ABI v1.0.0-beta.2 (1.0.0-beta.2)` (`"FMX1"`) · `2` Stage-1 stdlib modules (`bootstrap/stage1/stdlib_*.fmx`)
 - **Formal Proofs (Lean 4)**: `38` verified `.lean` modules ([`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal))
-- **Pure-Fermix Systems Wheels**: `59` verified wheels ([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))
-- **Bare-Metal Kernel Modules**: `27` pure-Fermix modules ([`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src))
+- **Pure-Fermix Systems Wheels**: `61` verified wheels ([`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels))
+- **Bare-Metal Kernel Modules**: `29` pure-Fermix modules ([`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src))
 
 #### Community Discussions
 
-- [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/fermix-lang/fermix/discussions/63) · `General`
-- [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
-
+- [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/orgs/fermix-lang/discussions/63) · `General`
+- [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/orgs/fermix-lang/discussions/33) · `Announcements`
 
 _Refreshed automatically from GitHub Discussions & Issues across public `fermix-lang` repositories._
 <!-- AUTO:END -->
