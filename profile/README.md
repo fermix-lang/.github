@@ -41,6 +41,14 @@ flowchart LR
   O -- "Drives Bare-Metal Features" --> C
 ```
 
+## Trophy Case · Upstream Bugs Caught
+
+Porting battle-tested C infrastructure 1:1 into Fermix turns implicit C sentinel and pointer-arithmetic assumptions into explicit bounds checks:
+
+| Upstream Project | Merged Fix | Bug Summary | Mechanism That Exposed It |
+| --- | --- | --- | --- |
+| [`ibireme/yyjson`](https://github.com/ibireme/yyjson) | [PR #339](https://github.com/ibireme/yyjson/pull/339) | Under `YYJSON_DISABLE_UTF8_VALIDATION`, `skip_utf8` in `read_str_opt()` skipped past the chunk-end `'\0'` sentinel on split multi-byte UTF-8 in `yyjson_incr_read()` and read past `len`. | Explicit slice bounds check instead of an implicit trailing NUL sentinel. |
+
 ## Repositories & Architecture
 
 Following a GNU-inspired separation of concerns, we isolate the compiler, formal metatheory, userland software wheels, and standalone OS kernel into four core repositories (`fermix`, `fermix-formal`, `fermix-wheels`, `fermix-os`) coupled exclusively through versioned contracts (`TOOLCHAIN.toml`), coordinated by the `.github` control plane:
