@@ -1,0 +1,214 @@
+name: Reusable · Domino v2.5 Leaf Batch
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        description: Base branch to build ephemeral orthogonal Leaf integration branches off
+        required: false
+        type: string
+        default: main
+      ci_workflow:
+        description: Caller repository CI workflow filename to dispatch on the integration branch
+        required: false
+        type: string
+        default: ci.yml
+      max_batch_size:
+        description: Maximum number of orthogonal Leaf/Docs PRs per integration branch
+        required: false
+        type: number
+        default: 4
+      ci_routes_path:
+        description: Path to caller repository .github/ci-routes.json
+        required: false
+        type: string
+        default: .github/ci-routes.json
+      control_plane_ref:
+        description: Git ref or 40-char SHA of fermix-lang/.github to load policy scripts from
+        required: false
+        type: string
+        default: main
+      candidates_json:
+        description: Optional JSON array of candidate PR objects; fetched via GraphQL when empty
+        required: false
+        type: string
+        default: ""
+    secrets:
+      ci_bot_token:
+        description: Optional token for pushing ephemeral integration branches and dispatching CI
+        required: false
+    outputs:
+      action:
+        description: Planned Domino v2.5 batch action (build-batch or fallback-single-head)
+        value: ${{ jobs.leaf_batch.outputs.action }}
+      branch_name:
+        description: Ephemeral integration branch name created when built
+        value: ${{ jobs.leaf_batch.outputs.branch_name }}
+      selected_prs:
+        description: Comma-separated PR numbers selected in the orthogonal batch
+        value: ${{ jobs.leaf_batch.outputs.selected_prs }}
+
+permissions:
+  contents: read
+
+jobs:
+  leaf_batch:
+    name: Validate & Dispatch Orthogonal Leaf Batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      branch_name: ${{ steps.build.outputs.branch_name }}
+      selected_prs: ${{ steps.plan.outputs.selected_prs }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.base_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout Domino v2.5 batching scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: fermix-lang/.github
+          ref: ${{ inputs.control_plane_ref }}
+          path: .fermix-control-plane
+          sparse-checkout: |
+            scripts/domino_leaf_batch.py
+            scripts/pr_refresh_policy.py
+          persist-credentials: false
+
+      - name: Validate orthogonal Leaf/Docs batch
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          CI_ROUTES_PATH: ${{ inputs.ci_routes_path }}
+          MAX_BATCH_SIZE: ${{ inputs.max_batch_size }}
+          CANDIDATES_JSON: ${{ inputs.candidates_json }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CANDIDATES_JSON" ]; then
+            candidates="$CANDIDATES_JSON"
+          else
+            candidates=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+              --fetch-open-prs \
+              --repo "$REPO" \
+              --base-branch "$BASE_BRANCH")
+          fi
+
+          plan_json=$(printf '%s' "$candidates" | python3 .fermix-control-plane/scripts/domino_leaf_batch.py \
+            --plan \
+            --ci-routes "$CI_ROUTES_PATH" \
+            --max-batch-size "$MAX_BATCH_SIZE")
+
+          action=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["action"])')
+          reason=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["reason"])')
+          selected_csv=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(",".join(str(x) for x in json.load(sys.stdin)["selected"]))')
+
+          {
+            echo "action=${action}"
+            echo "reason=${reason}"
+            echo "selected_prs=${selected_csv}"
+            echo "plan_json=${plan_json}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Domino v2.5 Leaf Batch Plan"
+            echo "- **Action:** \`${action}\`"
+            echo "- **Reason:** \`${reason}\`"
+            echo "- **Selected PRs:** \`${selected_csv:-none}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build, push, and dispatch ephemeral integration branch
+        id: build
+        if: steps.plan.outputs.action == 'build-batch'
+        env:
+          GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          CI_WORKFLOW: ${{ inputs.ci_workflow }}
+          SELECTED_PRS: ${{ steps.plan.outputs.selected_prs }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$CI_WORKFLOW" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]]; then
+            echo "::error::Invalid ci_workflow filename: $CI_WORKFLOW"
+            exit 1
+          fi
+
+          base_sha=$(git rev-parse "origin/${BASE_BRANCH}^{commit}")
+          short_sha="${base_sha:0:10}"
+          branch_name="domino/leaf-batch-${short_sha}"
+
+          # Clean up stale ephemeral domino/leaf-batch-* branches before creating a new batch.
+          stale_refs=$(git ls-remote --heads origin 'refs/heads/domino/leaf-batch-*' | awk '{print $2}' || true)
+          if [ -n "$stale_refs" ]; then
+            auth_b64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+            while IFS= read -r ref_name; do
+              [ -z "$ref_name" ] && continue
+              stale_branch="${ref_name#refs/heads/}"
+              if [ "$stale_branch" != "$branch_name" ]; then
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+                  push origin --delete "$stale_branch" || true
+              fi
+            done <<< "$stale_refs"
+          fi
+
+          pr_heads_json="[]"
+          IFS=',' read -r -a pr_array <<< "$SELECTED_PRS"
+          for pr_num in "${pr_array[@]}"; do
+            if ! [[ "$pr_num" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid PR number in batch: $pr_num"
+              exit 1
+            fi
+            git fetch origin "refs/pull/${pr_num}/head:refs/remotes/origin/pr-${pr_num}"
+            head_oid=$(git rev-parse "refs/remotes/origin/pr-${pr_num}^{commit}")
+            pr_heads_json=$(PR_NUM="$pr_num" HEAD_OID="$head_oid" python3 -c \
+              'import json,os,sys; d=json.load(sys.stdin); d.append([int(os.environ["PR_NUM"]), os.environ["HEAD_OID"]]); print(json.dumps(d))' \
+              <<< "$pr_heads_json")
+          done
+
+          build_json=$(printf '%s' "$pr_heads_json" | python3 .fermix-control-plane/scripts/domino_leaf_batch.py \
+            --build \
+            --base-ref "$base_sha" \
+            --branch-name "$branch_name" \
+            --repo-dir .)
+
+          build_status=$(printf '%s' "$build_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+          build_reason=$(printf '%s' "$build_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["reason"])')
+          conflict_pr=$(printf '%s' "$build_json" | python3 -c 'import json,sys; v=json.load(sys.stdin).get("conflicting_pr"); print("" if v is None else v)')
+
+          auth_b64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          if [ "$build_status" = "built" ]; then
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+              push --force-with-lease origin "refs/heads/${branch_name}:refs/heads/${branch_name}"
+            gh workflow run "$CI_WORKFLOW" --repo "$REPO" --ref "$branch_name"
+            {
+              echo "branch_name=${branch_name}"
+              echo "build_status=${build_status}"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "- **Build Status:** \`built\`"
+              echo "- **Integration Branch:** \`${branch_name}\`"
+              echo "- **Dispatched Workflow:** \`${CI_WORKFLOW}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+              push origin --delete "$branch_name" 2>/dev/null || true
+            {
+              echo "branch_name="
+              echo "build_status=${build_status}"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "- **Build Status:** \`${build_status}\`"
+              echo "- **Reason:** \`${build_reason}\`"
+              echo "- **Conflicting PR:** \`${conflict_pr:-none}\`"
+              echo "- **Fallback:** Domino v2 single-head serialization"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
