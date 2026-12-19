@@ -56,6 +56,9 @@ jobs:
     name: Validate & Dispatch Orthogonal Leaf Batch
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: domino-leaf-batch-${{ github.repository }}-${{ inputs.base_branch }}
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
@@ -111,12 +114,14 @@ jobs:
           action=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["action"])')
           reason=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["reason"])')
           selected_csv=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(",".join(str(x) for x in json.load(sys.stdin)["selected"]))')
+          pr_heads_json=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get("pr_heads") or {}))')
 
           {
             echo "action=${action}"
             echo "reason=${reason}"
             echo "selected_prs=${selected_csv}"
             echo "plan_json=${plan_json}"
+            echo "pr_heads_json=${pr_heads_json}"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -135,6 +140,7 @@ jobs:
           BASE_BRANCH: ${{ inputs.base_branch }}
           CI_WORKFLOW: ${{ inputs.ci_workflow }}
           SELECTED_PRS: ${{ steps.plan.outputs.selected_prs }}
+          PLANNED_HEADS_JSON: ${{ steps.plan.outputs.pr_heads_json }}
         run: |
           set -euo pipefail
           if ! [[ "$CI_WORKFLOW" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]]; then
@@ -174,6 +180,14 @@ jobs:
               <<< "$pr_heads_json")
           done
 
+          # TOCTOU guard: abort if any fetched PR head differs from the planned head.
+          verify_payload=$(PLANNED_HEADS_JSON="$PLANNED_HEADS_JSON" FETCHED_HEADS_JSON="$pr_heads_json" python3 -c \
+            'import json,os; print(json.dumps({"planned_heads": json.loads(os.environ.get("PLANNED_HEADS_JSON") or "{}"), "fetched_heads": json.loads(os.environ.get("FETCHED_HEADS_JSON") or "[]")}))')
+          if ! verify_json=$(printf '%s' "$verify_payload" | python3 .fermix-control-plane/scripts/domino_leaf_batch.py --verify-heads); then
+            echo "::error::PR head drift detected between plan and build; aborting batch: ${verify_json:-unknown}"
+            exit 1
+          fi
+
           build_json=$(printf '%s' "$pr_heads_json" | python3 .fermix-control-plane/scripts/domino_leaf_batch.py \
             --build \
             --base-ref "$base_sha" \
@@ -186,8 +200,10 @@ jobs:
 
           auth_b64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           if [ "$build_status" = "built" ]; then
+            remote_oid=$(git ls-remote --heads origin "refs/heads/${branch_name}" | awk '{print $1}')
             git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
-              push --force-with-lease origin "refs/heads/${branch_name}:refs/heads/${branch_name}"
+              push --force-with-lease="refs/heads/${branch_name}:${remote_oid}" \
+              origin "refs/heads/${branch_name}:refs/heads/${branch_name}"
             gh workflow run "$CI_WORKFLOW" --repo "$REPO" --ref "$branch_name"
             {
               echo "branch_name=${branch_name}"

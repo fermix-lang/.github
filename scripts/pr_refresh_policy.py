@@ -63,11 +63,17 @@ query($owner: String!, $name: String!, $baseRefName: String!, $endCursor: String
           enabledAt
         }
         labels(first: 100) {
+          pageInfo {
+            hasNextPage
+          }
           nodes {
             name
           }
         }
         files(first: 100) {
+          pageInfo {
+            hasNextPage
+          }
           nodes {
             path
           }
@@ -78,6 +84,9 @@ query($owner: String!, $name: String!, $baseRefName: String!, $endCursor: String
               statusCheckRollup {
                 state
                 contexts(first: 100) {
+                  pageInfo {
+                    hasNextPage
+                  }
                   nodes {
                     __typename
                     ... on CheckRun {
@@ -335,6 +344,37 @@ def _extract_graphql_status_rollup(node: Mapping[str, Any]) -> list[dict[str, An
     return items
 
 
+def _connection_page_truncated(raw: Any) -> bool:
+    """Return True when a GraphQL connection's `pageInfo.hasNextPage` is True."""
+    if not isinstance(raw, Mapping):
+        return False
+    page_info = raw.get("pageInfo")
+    if not isinstance(page_info, Mapping):
+        return False
+    return bool(page_info.get("hasNextPage"))
+
+
+def _node_contexts_truncated(node: Mapping[str, Any]) -> bool:
+    """Detect `statusCheckRollup.contexts.pageInfo.hasNextPage` truncation in either shape."""
+    rollup: Any = node.get("statusCheckRollup")
+    if rollup is None:
+        commits = node.get("commits")
+        if isinstance(commits, Mapping):
+            commit_nodes = commits.get("nodes")
+            if isinstance(commit_nodes, Sequence) and commit_nodes:
+                last_node = commit_nodes[-1]
+                if isinstance(last_node, Mapping):
+                    commit_obj = last_node.get("commit")
+                    if isinstance(commit_obj, Mapping):
+                        rollup = commit_obj.get("statusCheckRollup")
+    if not isinstance(rollup, Mapping):
+        return False
+    contexts = rollup.get("contexts")
+    if isinstance(contexts, Mapping):
+        return _connection_page_truncated(contexts)
+    return _connection_page_truncated(rollup)
+
+
 def normalize_graphql_pr(node: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize a GitHub GraphQL PullRequest node to the flat PR schema."""
     raw_labels = node.get("labels")
@@ -382,6 +422,9 @@ def normalize_graphql_pr(node: Mapping[str, Any]) -> dict[str, Any]:
         "body": str(node.get("body") or ""),
         "autoMergeRequest": dict(auto_merge_req) if isinstance(auto_merge_req, Mapping) else None,
         "labels": labels_list,
+        "labels_truncated": _connection_page_truncated(raw_labels),
+        "files_truncated": _connection_page_truncated(raw_files),
+        "contexts_truncated": _node_contexts_truncated(node),
         "statusCheckRollup": _extract_graphql_status_rollup(node),
     }
     if file_nodes is not None:
@@ -714,7 +757,12 @@ def _extract_pr_labels(pr: Mapping[str, Any]) -> set[str]:
 
 
 def _has_failing_status_check(pr: Mapping[str, Any]) -> bool:
-    """Return True if `statusCheckRollup` contains any completed failing/errored check."""
+    """Return True if `statusCheckRollup` contains any completed failing/errored check.
+
+    Fail-closed: truncated `contexts(first: 100)` connections are treated as failing.
+    """
+    if _is_contexts_truncated(pr):
+        return True
     rollup = pr.get("statusCheckRollup")
     if rollup is None:
         rollup = pr.get("status_check_rollup")
@@ -819,12 +867,30 @@ def load_ci_routes(routes_path: str | Path = ".github/ci-routes.json") -> dict[s
     return data
 
 
+def _is_files_truncated(pr: Mapping[str, Any]) -> bool:
+    return bool(pr.get("files_truncated") or pr.get("filesTruncated"))
+
+
+def _is_labels_truncated(pr: Mapping[str, Any]) -> bool:
+    return bool(pr.get("labels_truncated") or pr.get("labelsTruncated"))
+
+
+def _is_contexts_truncated(pr: Mapping[str, Any]) -> bool:
+    return bool(pr.get("contexts_truncated") or pr.get("contextsTruncated"))
+
+
 def _extract_pr_changed_files(
     pr: Mapping[str, Any],
     pr_num: int,
     changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
 ) -> tuple[str, ...] | None:
-    """Resolve normalized changed file paths for a PR, or None if unavailable."""
+    """Resolve normalized changed file paths for a PR, or None if unavailable/truncated.
+
+    Fail-closed: `files(first: 100)` truncation yields None so callers classify the PR
+    as `root` and refuse leaf-batch/seed-refresh fast paths.
+    """
+    if _is_files_truncated(pr):
+        return None
     raw: Any = None
     if changed_files_by_pr is not None and pr_num in changed_files_by_pr:
         raw = changed_files_by_pr[pr_num]
@@ -871,6 +937,12 @@ def is_seed_refresh_exempt_pr(
         return False
     if bool(pr.get("isCrossRepository") or pr.get("is_cross_repository")):
         return False
+    if (
+        _is_files_truncated(pr)
+        or _is_labels_truncated(pr)
+        or _is_contexts_truncated(pr)
+    ):
+        return False
     labels = _extract_pr_labels(pr)
     if SEED_REFRESH_LABEL not in labels:
         return False
@@ -903,7 +975,13 @@ def _effective_blocking_labels(
     pr: Mapping[str, Any],
     changed_files: Sequence[str] | set[str] | None = None,
 ) -> set[str]:
-    """Return effective blocking labels after applying the 5-condition seed-refresh exemption."""
+    """Return effective blocking labels after applying the 5-condition seed-refresh exemption.
+
+    Fail-closed: truncated `labels(last: 100)` or `contexts(last: 100)` connections are
+    treated as blocking so incomplete GraphQL data can never bypass the gate.
+    """
+    if _is_labels_truncated(pr) or _is_contexts_truncated(pr):
+        return set(BLOCKING_LABELS)
     hit = _extract_pr_labels(pr) & BLOCKING_LABELS
     if hit and is_seed_refresh_exempt_pr(pr, changed_files=changed_files):
         return hit - SEED_REFRESH_EXEMPT_LABELS
@@ -913,12 +991,17 @@ def _effective_blocking_labels(
 def classify_pr_tier_and_lanes(
     changed_files: Sequence[str] | set[str] | None,
     ci_routes: Mapping[str, Any] | None,
+    *,
+    files_truncated: bool = False,
 ) -> tuple[str, tuple[str, ...]]:
     """Classify a PR into `docs_only`, `leaf`, or `root` and compute triggered non-always lanes.
 
-    Fails closed to `("root", ())` when routes or changed files are missing/empty.
+    Fails closed to `("root", ())` when routes or changed files are missing/empty, and
+    treats truncated GraphQL `files` lists as `root`.
     """
     if ci_routes is None or not isinstance(ci_routes, Mapping) or changed_files is None:
+        return ("root", ())
+    if files_truncated:
         return ("root", ())
 
     clean_files = sorted(
@@ -958,13 +1041,15 @@ def classify_pr_tier_and_lanes(
     if any(_glob_matches(f, pat) for f in clean_files for pat in always_full_patterns):
         return ("root", sorted_lanes)
 
+    # Root-coupling patterns must be evaluated before docs_only so high-risk contract
+    # docs such as `docs/abi.md` cannot be short-circuited into the docs fast lane.
+    if any(_glob_matches(f, pat) for f in clean_files for pat in ROOT_COUPLING_PATTERNS):
+        return ("root", sorted_lanes)
+
     if docs_patterns and all(
         any(_glob_matches(f, pat) for pat in docs_patterns) for f in clean_files
     ):
         return ("docs_only", sorted_lanes)
-
-    if any(_glob_matches(f, pat) for f in clean_files for pat in ROOT_COUPLING_PATTERNS):
-        return ("root", sorted_lanes)
 
     if not sorted_lanes:
         return ("root", ())
@@ -1185,7 +1270,11 @@ def select_domino_plan(
         if merge_state == "UNSTABLE" or _has_failing_status_check(pr):
             continue
 
-        tier, lanes = classify_pr_tier_and_lanes(pr_files, ci_routes)
+        tier, lanes = classify_pr_tier_and_lanes(
+            pr_files,
+            ci_routes,
+            files_truncated=_is_files_truncated(pr),
+        )
         tiers_map[raw_num] = tier
         lanes_map[raw_num] = lanes
         files_map[raw_num] = frozenset(pr_files or ())

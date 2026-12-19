@@ -379,9 +379,62 @@ class TestWorkflowGovernanceAndCli(unittest.TestCase):
         self.assertIn("timeout-minutes:", text)
         self.assertNotIn("--admin", text)
         self.assertNotIn("pull_request_target", text)
+        self.assertIn("concurrency:", text)
+        self.assertIn("cancel-in-progress: false", text)
+        self.assertIn("inputs.base_branch", text)
+        self.assertIn("--verify-heads", text)
+        self.assertIn("PLANNED_HEADS_JSON", text)
+        self.assertIn("--force-with-lease=", text)
+        self.assertIn("refs/heads/${branch_name}:${remote_oid}", text)
 
         errors = gov.check_actions_sha_pinning(ROOT, skip_pin_check=True)
         self.assertEqual(errors, [])
+
+    def test_verify_planned_pr_heads_detects_drift_and_missing_plan(self) -> None:
+        self.assertEqual(
+            batch.verify_planned_pr_heads({10: "a" * 40}, {10: "a" * 40}),
+            (),
+        )
+        self.assertEqual(
+            batch.verify_planned_pr_heads({10: "a" * 40}, {10: "b" * 40}),
+            (f"head-drift:pr-10:planned={'a' * 40}:fetched={'b' * 40}",),
+        )
+        self.assertEqual(
+            batch.verify_planned_pr_heads({10: "a" * 40}, {}),
+            (f"missing-fetched-head:pr-10:planned={'a' * 40}",),
+        )
+        self.assertEqual(
+            batch.verify_planned_pr_heads({}, {10: "a" * 40}),
+            ("missing-planned-heads",),
+        )
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "domino_leaf_batch.py"), "--verify-heads"],
+            input=json.dumps(
+                {
+                    "planned_heads": {"10": "a" * 40},
+                    "fetched_heads": {"10": "b" * 40},
+                }
+            ),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 1)
+        data = json.loads(proc.stdout)
+        self.assertFalse(data["ok"])
+        self.assertTrue(data["drift"])
+
+    def test_files_truncated_pr_is_classified_root_and_rejected_from_leaf_batch(self) -> None:
+        truncated = _make_pr(1, ["docs/a.md"])
+        truncated["files_truncated"] = True
+        normal = _make_pr(2, ["tools/x.py"])
+        plan = batch.validate_orthogonal_leaf_batch(
+            [truncated, normal],
+            _sample_routes(),
+        )
+        self.assertEqual(plan.tiers[1], "root")
+        self.assertEqual(plan.rejected[1], "ineligible-tier:root")
+        self.assertEqual(plan.action, "fallback-single-head")
 
     def test_cli_plan_and_evaluate(self) -> None:
         payload = json.dumps(

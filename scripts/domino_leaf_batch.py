@@ -181,7 +181,14 @@ def _extract_open_blockers(
     )
 
 
+def _flag(pr: Mapping[str, Any], key: str) -> bool:
+    camel = key.split("_")[0] + "".join(part.title() for part in key.split("_")[1:])
+    return bool(pr.get(key) or pr.get(camel))
+
+
 def _has_failing_check(pr: Mapping[str, Any]) -> bool:
+    if _flag(pr, "contexts_truncated"):
+        return True
     rollup = pr.get("statusCheckRollup")
     if rollup is None:
         rollup = pr.get("status_check_rollup")
@@ -305,6 +312,19 @@ def validate_orthogonal_leaf_batch(
             rejected[raw_num] = "conflicting-pr"
             continue
 
+        if _flag(pr, "labels_truncated"):
+            rejected[raw_num] = "truncated-labels"
+            continue
+        if _flag(pr, "contexts_truncated"):
+            rejected[raw_num] = "truncated-contexts"
+            continue
+        if _flag(pr, "files_truncated"):
+            # Fail-closed: truncated files(first: 100) can never enter leaf batching.
+            tiers_map[raw_num] = "root"
+            lanes_map[raw_num] = ()
+            rejected[raw_num] = "ineligible-tier:root"
+            continue
+
         if _extract_open_blockers(pr, raw_num, open_blockers_by_pr):
             rejected[raw_num] = "open-blockers"
             continue
@@ -323,7 +343,11 @@ def validate_orthogonal_leaf_batch(
             rejected[raw_num] = "missing-changed-files"
             continue
 
-        tier, lanes = classify_pr_tier_and_lanes(pr_files, ci_routes)
+        tier, lanes = classify_pr_tier_and_lanes(
+            pr_files,
+            ci_routes,
+            files_truncated=_flag(pr, "files_truncated"),
+        )
         tiers_map[raw_num] = tier
         lanes_map[raw_num] = lanes
         if tier not in ELIGIBLE_BATCH_TIERS:
@@ -400,6 +424,32 @@ def _normalize_pr_heads(
         seen.add(pr_num)
         out.append((pr_num, cleaned_ref))
     return out
+
+
+def verify_planned_pr_heads(
+    planned_heads: Sequence[tuple[int, str]] | Mapping[int, str],
+    fetched_heads: Sequence[tuple[int, str]] | Mapping[int, str],
+) -> tuple[str, ...]:
+    """Return deterministic drift descriptions when fetched PR heads diverge from plan.
+
+    The leaf-batch workflow must abort before building/pushing when any planned PR head
+    moved between `--plan` and `--build` (TOCTOU protection).
+    """
+    planned = {pr: ref for pr, ref in _normalize_pr_heads(planned_heads)}
+    fetched = {pr: ref for pr, ref in _normalize_pr_heads(fetched_heads)}
+    if not planned:
+        return ("missing-planned-heads",)
+    drift: list[str] = []
+    for pr_num in sorted(planned):
+        planned_oid = planned[pr_num]
+        fetched_oid = fetched.get(pr_num)
+        if fetched_oid is None:
+            drift.append(f"missing-fetched-head:pr-{pr_num}:planned={planned_oid}")
+        elif fetched_oid != planned_oid:
+            drift.append(
+                f"head-drift:pr-{pr_num}:planned={planned_oid}:fetched={fetched_oid}"
+            )
+    return tuple(drift)
 
 
 def _run_git(
@@ -684,6 +734,11 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--plan", action="store_true", help="Validate orthogonal Leaf/Docs batch.")
     mode.add_argument("--build", action="store_true", help="Build ephemeral integration branch.")
     mode.add_argument("--evaluate", action="store_true", help="Evaluate batch CI conclusion.")
+    mode.add_argument(
+        "--verify-heads",
+        action="store_true",
+        help="Abort if fetched PR heads differ from planned pr_heads (TOCTOU guard).",
+    )
 
     parser.add_argument("--candidates-file", default="", help="JSON file of candidate PRs.")
     parser.add_argument("--ci-routes", default=".github/ci-routes.json", help="Path to ci-routes.")
@@ -695,6 +750,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ci-conclusion", default="")
     parser.add_argument("--prs", default="", help="Comma-separated PR numbers for --evaluate.")
     args = parser.parse_args(argv)
+
+    if args.verify_heads:
+        raw_stdin = sys.stdin.read() or "{}"
+        parsed_payload = json.loads(raw_stdin)
+        if not isinstance(parsed_payload, dict):
+            parsed_payload = {}
+        planned = _parse_pr_heads_payload(json.dumps(parsed_payload.get("planned_heads") or {}))
+        fetched = _parse_pr_heads_payload(json.dumps(parsed_payload.get("fetched_heads") or {}))
+        drift = verify_planned_pr_heads(planned, fetched)
+        print(json.dumps({"ok": not drift, "drift": list(drift)}))
+        return 0 if not drift else 1
 
     if args.plan:
         raw_input = (
