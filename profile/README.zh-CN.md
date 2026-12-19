@@ -104,7 +104,7 @@ _本区块由 `fermix-lang` 组织下所有公开仓库的 Discussions 与 Issue
 
 ## 赞助与合作
 
-Fermix 全仓采用 **Apache-2.0 OR MulanPSL-2.0** 双协议开源，核心永久免费；自愿赞助将用于持续维护 CI 算力与开源基础设施。
+Fermix 全仓采用 **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** 双协议开源，核心永久免费；自愿赞助将用于持续维护 CI 算力与开源基础设施。
 
 - **开源赞助**：[Ko-fi（USD / PayPal）](https://ko-fi.com/androidpeople) · [爱发电（Afdian / CNY）](https://ifdian.net/a/androidpeople)
 - **科研合作、系统轮子共建与技术交流**：[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)

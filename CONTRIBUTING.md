@@ -19,7 +19,7 @@ Thanks for contributing to **Fermix** and its real-world systems wheel ecosystem
 - **Wheel-Driven Dogfooding**: If building a real Fermix library exposes a compiler, checker, codegen, or FFI bug, do **not** silently work around it—file a minimal `.fmx` reproduction in `fermix-lang/fermix` or fix it alongside your test.
 - **Mechanical gates over prose**: Every language or governance rule must be backed by automated checks. Never hand-edit inside `<!-- AUTO:START -->` / `<!-- AUTO:END -->` markers in `profile/README*.md`.
 - **Branch & PR conventions**: Work on a focused branch (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `agent/*`), never push directly to `main`. Use an English Conventional Commits PR title and place a collapsible `<details><summary>简体中文</summary>...</details>` section before `## Summary` (enforced by `scripts/verify_governance.py`; legacy `## 简体中文` headings are rejected).
-- **Dual licensing**: Contributions are submitted under the repository's dual license (**Apache-2.0 OR MulanPSL-2.0**).
+- **Dual licensing**: Contributions are submitted under the repository's dual license (**Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0**).
 
 ## Typical Workflow
 
@@ -80,7 +80,7 @@ Refs: #123
 - **以造真实基建检验编译器**：编写纯 Fermix 轮子时若暴露编译器前端、区间证明、代码生成或 FFI 缺陷，**严禁静默绕过**，请提交最小 `.fmx` 复现或在同批 PR 直接修复。
 - **机械门禁优先**：禁止手动修改 `profile/README*.md` 中 `<!-- AUTO:START -->` 与 `<!-- AUTO:END -->` 之间的自动生成区块。
 - **分支与 PR 规范**：统一从最新 `main` 拉取独立分支提交 PR（禁止直推 `main`），分支前缀统一使用：`feat/*`、`fix/*`、`docs/*`、`chore/*`、`agent/*`。PR 标题采用英文 Conventional Commits，正文顶部（`## Summary` 之前）使用 `<details><summary>简体中文</summary>...</details>` 折叠章节（`scripts/verify_governance.py` 门禁要求，旧的 `## 简体中文` 标题会被拒绝）并如实勾选实跑验证项。
-- **双协议承诺**：所有贡献默认遵循仓库的 **Apache-2.0 OR MulanPSL-2.0** 双开源协议。
+- **双协议承诺**：所有贡献默认遵循仓库的 **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** 双开源协议。
 
 ## 三步工作流
 

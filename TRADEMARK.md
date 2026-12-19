@@ -6,7 +6,7 @@
 
 The names **Fermix**, **Fermix Formal**, **Fermix OS**, **Fermix Wheels**, **fermix-lang**, and any associated wordmarks, emblems, or logos (collectively, the **"Fermix Marks"**) are stewarded by the **fermix-lang** open-source organization and its Lead Maintainer (see [GOVERNANCE.md](GOVERNANCE.md)). `fermix-lang` is an independent, non-commercial open-source project and is **not** a legal entity; these marks are community project identifiers rather than registered corporate trademarks.
 
-Source code across `fermix-lang` repositories is dual-licensed under **Apache-2.0 OR MulanPSL-2.0** ([LICENSE](LICENSE), [LICENSE-MULAN](LICENSE-MULAN)). Those open-source licenses grant broad copyright and patent rights to use, modify, and redistribute the code, but **do not grant trademark rights**. This policy clarifies how the community, contributors, educators, and organizations may fairly use the Fermix Marks without prior written permission, and where permission is required.
+Source code across `fermix-lang` repositories is dual-licensed under **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** ([LICENSE](LICENSE), [LICENSE-MULAN](LICENSE-MULAN)). Those open-source licenses grant broad copyright and patent rights to use, modify, and redistribute the code, but **do not grant trademark rights**. This policy clarifies how the community, contributors, educators, and organizations may fairly use the Fermix Marks without prior written permission, and where permission is required.
 
 ## Permitted Community Fair Use
 
@@ -43,7 +43,7 @@ To protect users from confusion and supply-chain impersonation, you may **not** 
 
 **Fermix**、**Fermix Formal**、**Fermix OS**、**Fermix Wheels**、**fermix-lang** 名称及相关字标、徽标与视觉标识（统称 **“Fermix 标识”**）由 **fermix-lang** 开源组织及其核心维护者统一管理（详见 [GOVERNANCE.md](GOVERNANCE.md)）。`fermix-lang` 是独立、非商业化的开源项目，**并非法律实体**；上述标识属于社区项目标识，而非注册公司商标。
 
-`fermix-lang` 旗下各仓库源码统一采用 **Apache-2.0 OR MulanPSL-2.0** 双协议开源（详见 [LICENSE](LICENSE)、[LICENSE-MULAN](LICENSE-MULAN)）。上述开源协议授予用户对代码的著作权与专利使用、修改与再分发许可，但**不包含商标授权**。本规范旨在明确社区合理使用边界，以及需要提前沟通授权的情形。
+`fermix-lang` 旗下各仓库源码统一采用 **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** 双协议开源（详见 [LICENSE](LICENSE)、[LICENSE-MULAN](LICENSE-MULAN)）。上述开源协议授予用户对代码的著作权与专利使用、修改与再分发许可，但**不包含商标授权**。本规范旨在明确社区合理使用边界，以及需要提前沟通授权的情形。
 
 ## 允许的社区合理使用（无需提前申请）
 

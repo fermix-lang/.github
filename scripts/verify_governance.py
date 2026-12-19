@@ -147,9 +147,7 @@ ACTION_TAG_COMMENT_RE = re.compile(r"#\s*(v[0-9][0-9A-Za-z.\-_]*)\s*$")
 TOP_LEVEL_PERMISSIONS_RE = re.compile(r"(?m)^permissions:[ \t]*(?:\S|$)")
 RUNS_ON_RE = re.compile(r"(?m)^[ \t]*runs-on:[ \t]*\S")
 TIMEOUT_MINUTES_RE = re.compile(r"(?m)^[ \t]*timeout-minutes:[ \t]*\d+")
-PULL_REQUEST_TARGET_RE = re.compile(
-    r"(?:^|\n)[ \t]*(?:-[ \t]*)?pull_request_target[ \t]*(?::|$)"
-)
+PULL_REQUEST_TARGET_RE = re.compile(r"(?:^|\n)[ \t]*(?:-[ \t]*)?pull_request_target[ \t]*(?::|$)")
 CHECKOUT_ACTION_RE = re.compile(r"(?:^|/)checkout@")
 PERSIST_CRED_FALSE_RE = re.compile(r"persist-credentials:[ \t]*false")
 
@@ -265,8 +263,7 @@ def verify_action_tag_pins(
             )
         else:
             warnings.append(
-                f"{rel}:{lineno}: could not verify tag `{tag}` or pin "
-                f"`{pin[:12]}...` on `{repo}`"
+                f"{rel}:{lineno}: could not verify tag `{tag}` or pin `{pin[:12]}...` on `{repo}`"
             )
     return errors, warnings
 
@@ -429,6 +426,72 @@ def check_brand_hygiene(root: Path = ROOT) -> list[str]:
     return errors
 
 
+TRADEMARK_POLICY_URL = "https://github.com/fermix-lang/.github/blob/main/TRADEMARK.md"
+BARE_DUAL_LICENSE_RE = re.compile(r"Apache-2\.0\s+OR\s+MulanPSL-2\.0")
+LICENSE_HYGIENE_ROOT_FILES: tuple[str, ...] = (
+    "TRADEMARK.md",
+    "README.md",
+    "README.zh-CN.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CONTRIBUTING.en.md",
+    "CITATION.cff",
+    "GOVERNANCE.md",
+    "profile/README.md",
+    "profile/README.zh-CN.md",
+)
+SKIP_PACKAGE_JSON_DIRS: frozenset[str] = frozenset(
+    {".git", "node_modules", ".fermix-control-plane"}
+)
+
+
+def check_license_and_trademark_hygiene(root: Path = ROOT) -> list[str]:
+    """Enforce full dual-license SPDX expression and child-repo trademark policy links."""
+    errors: list[str] = []
+    targets: list[Path] = []
+    seen: set[Path] = set()
+
+    for rel in LICENSE_HYGIENE_ROOT_FILES:
+        path = root / rel
+        if path.is_file():
+            targets.append(path)
+            seen.add(path)
+
+    for pkg_path in sorted(root.rglob("package.json")):
+        rel_parts = pkg_path.relative_to(root).parts
+        if any(part in SKIP_PACKAGE_JSON_DIRS for part in rel_parts):
+            continue
+        if pkg_path.is_file() and pkg_path not in seen:
+            targets.append(pkg_path)
+            seen.add(pkg_path)
+
+    for path in targets:
+        rel = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8")
+        for match in BARE_DUAL_LICENSE_RE.finditer(text):
+            lineno = text.count("\n", 0, match.start()) + 1
+            errors.append(
+                f"{rel}:{lineno}: bare `Apache-2.0 OR MulanPSL-2.0` is missing "
+                "`WITH LLVM-exception` (use `Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0`)"
+            )
+
+    readme = root / "README.md"
+    trademark = root / "TRADEMARK.md"
+    if readme.is_file() and not trademark.is_file():
+        for rel in ("README.md", "README.zh-CN.md"):
+            doc = root / rel
+            if not doc.is_file():
+                continue
+            text = doc.read_text(encoding="utf-8")
+            if TRADEMARK_POLICY_URL not in text:
+                errors.append(
+                    f"{rel}: child repository must link to org trademark policy "
+                    f"({TRADEMARK_POLICY_URL})"
+                )
+
+    return errors
+
+
 HUMAN_FAST_TRACK_LABEL = "human:fast-track"
 
 
@@ -470,8 +533,7 @@ def check_pr_metadata(
             en_pos = pr_body.index("## Summary")
             if details_zh_match.start() > en_pos:
                 errors.append(
-                    "PR body must place `<details><summary>简体中文</summary>` "
-                    "before `## Summary`."
+                    "PR body must place `<details><summary>简体中文</summary>` before `## Summary`."
                 )
         if "## Verification" not in pr_body or "- [" not in pr_body:
             errors.append("PR body must include a `## Verification` checklist with checkboxes.")
@@ -507,9 +569,7 @@ ISSUE_REF_SCAN_RE = re.compile(
 CLOSING_REF_RE = re.compile(
     r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)" + _ISSUE_TARGET_PATTERN
 )
-KEEP_OPEN_REF_RE = re.compile(
-    r"(?i)\bkeep-open(?:\s*:\s*|\s+)" + _ISSUE_TARGET_PATTERN
-)
+KEEP_OPEN_REF_RE = re.compile(r"(?i)\bkeep-open(?:\s*:\s*|\s+)" + _ISSUE_TARGET_PATTERN)
 
 
 def _extract_issue_refs(
@@ -666,9 +726,7 @@ CONCURRENCY_HEADER_RE = re.compile(r"^([ \t]*)concurrency:[ \t]*(?:#.*)?$")
 CANCEL_IN_PROGRESS_FALSE_RE = re.compile(
     r"(?m)^[ \t]+cancel-in-progress:[ \t]*false(?:[ \t]*#.*)?$"
 )
-CANCEL_IN_PROGRESS_TRUE_RE = re.compile(
-    r"(?m)^[ \t]+cancel-in-progress:[ \t]*true(?:[ \t]*#.*)?$"
-)
+CANCEL_IN_PROGRESS_TRUE_RE = re.compile(r"(?m)^[ \t]+cancel-in-progress:[ \t]*true(?:[ \t]*#.*)?$")
 
 
 def _extract_concurrency_blocks(text: str) -> list[str]:
@@ -714,10 +772,7 @@ def check_domino_refresh_contract(repo_root: Path | None = None) -> list[str]:
             "`paths-ignore:` under `on.push:` because ordinary merges must trigger "
             "Domino single-head PR refresh."
         )
-    if (
-        "ci_bot_token: ${{ secrets.CI_BOT_TOKEN }}" in text
-        and "FERMIX_ORG_SYNC_TOKEN" not in text
-    ):
+    if "ci_bot_token: ${{ secrets.CI_BOT_TOKEN }}" in text and "FERMIX_ORG_SYNC_TOKEN" not in text:
         errors.append(
             ".github/workflows/ci-refresh-open-prs.yml must include "
             "`FERMIX_ORG_SYNC_TOKEN` fallback for `ci_bot_token` "
@@ -748,6 +803,7 @@ def main() -> int:
     pr_only = "--pr-only" in args
     check_pr = "--check-pr" in args or pr_only
     check_workflows = "--check-workflows" in args
+    repo_hygiene = "--repo-hygiene" in args
 
     all_errors: list[str] = []
     if check_workflows:
@@ -761,11 +817,20 @@ def main() -> int:
             all_errors.extend(check_actions_sha_pinning(target_root))
             all_errors.extend(check_domino_refresh_contract(target_root))
         all_errors.extend(validate_trae_hooks(target_root))
-    elif not pr_only:
+    if repo_hygiene:
+        rh_idx = args.index("--repo-hygiene")
+        rh_root = (
+            Path(args[rh_idx + 1]).resolve()
+            if rh_idx + 1 < len(args) and not args[rh_idx + 1].startswith("--")
+            else Path.cwd()
+        )
+        all_errors.extend(check_license_and_trademark_hygiene(rh_root))
+    elif not check_workflows and not pr_only:
         all_errors.extend(check_required_and_forbidden_files())
         all_errors.extend(check_profile_markers())
         all_errors.extend(check_actions_sha_pinning())
         all_errors.extend(check_brand_hygiene())
+        all_errors.extend(check_license_and_trademark_hygiene())
         all_errors.extend(
             validate_trae_hooks(require_present=os.environ.get("GITHUB_ACTIONS") == "true")
         )

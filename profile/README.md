@@ -104,7 +104,7 @@ Want to stress-test Fermix with a real systems wheel or contribute to the Stage-
 
 ## Sponsorship & Collaboration
 
-Fermix is dual-licensed under **Apache-2.0 OR MulanPSL-2.0** and remains free and open source. Voluntary sponsorships help fund CI compute and long-term maintenance.
+Fermix is dual-licensed under **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** and remains free and open source. Voluntary sponsorships help fund CI compute and long-term maintenance.
 
 - **Sponsor**: [Ko-fi (USD / PayPal)](https://ko-fi.com/androidpeople) · [Afdian / 爱发电 (CNY)](https://ifdian.net/a/androidpeople)
 - **Research, Ecosystem Wheels & Technical Collaboration**: [sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
