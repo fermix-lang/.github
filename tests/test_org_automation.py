@@ -203,7 +203,10 @@ class SyncIssueChecklistTests(unittest.TestCase):
 
 class PrTrackingGovernanceTests(unittest.TestCase):
     def test_feat_fix_perf_require_tracking_ref_or_explicit_none(self) -> None:
-        base_body = "## 简体中文\n\n说明\n\n## Summary\n\nSummary.\n\n## Verification\n\n- [x] ok\n"
+        base_body = (
+            "<details>\n<summary>简体中文</summary>\n\n说明\n\n</details>\n\n"
+            "## Summary\n\nSummary.\n\n## Verification\n\n- [x] ok\n"
+        )
         errs = gov.check_pr_metadata("feat(stage1): add feature", base_body, "dev")
         self.assertTrue(any("Tracking: none" in e for e in errs))
 
