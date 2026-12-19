@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time as _time
 import urllib.error
 import urllib.parse
@@ -1071,6 +1072,651 @@ def run_local_gate(
     return blockers
 
 
+NIGHT_RELAY_ENV_VAR = "FERMIX_NIGHT_RELAY"
+HOOK_MAX_CHAIN_ENV_VAR = "FERMIX_HOOK_MAX_CHAIN"
+HOOK_WAIT_TIMEOUT_ENV_VAR = "FERMIX_HOOK_WAIT_TIMEOUT"
+HOOK_POLL_INTERVAL_ENV_VAR = "FERMIX_HOOK_POLL_INTERVAL"
+HOOK_STATE_FILE_ENV_VAR = "FERMIX_HOOK_STATE_FILE"
+
+DEFAULT_HOOK_MAX_CHAIN = 3
+DEFAULT_HOOK_WAIT_TIMEOUT = 600.0
+DEFAULT_HOOK_POLL_INTERVAL = 25.0
+DEFAULT_HOOK_MAX_RETRIES = 2
+
+TRUTHY_ENV_VALUES: frozenset[str] = frozenset({"1", "true", "yes"})
+
+HUMAN_REVIEW_GATE_LABELS: frozenset[str] = frozenset(
+    {
+        "review:deep",
+        "impact:tcb",
+        "human:architecture",
+        "stage0-break-glass",
+        "seed-break-glass",
+        "needs-human",
+    }
+)
+BLOCKING_WAIT_LABELS: frozenset[str] = frozenset(
+    HUMAN_REVIEW_GATE_LABELS
+    | {
+        "status:blocked",
+        "do-not-merge",
+    }
+)
+CONFLICTING_MERGE_STATES: frozenset[str] = frozenset({"CONFLICTING", "DIRTY"})
+
+SEED_REFRESH_BRANCH = "chore/seed-refresh"
+SEED_REFRESH_TITLE = "chore(seed): refresh bootstrap/seed/fermix1.c"
+SEED_REFRESH_FILE = "bootstrap/seed/fermix1.c"
+TRUSTED_SEED_REFRESH_ACTORS: frozenset[str] = frozenset(
+    {
+        "github-actions[bot]",
+        "app/github-actions",
+    }
+)
+
+DEPENDS_OR_BLOCKED_RE = re.compile(
+    r"(?i)\b(?:depends\s+on|blocked\s+by)\s*[:\-]?\s*#(\d+)"
+)
+PR_CLOSES_ISSUE_RE = re.compile(r"(?i)\b(?:closes|fixes|resolves)\s+#(\d+)")
+
+
+def _is_night_relay_enabled() -> bool:
+    return os.environ.get(NIGHT_RELAY_ENV_VAR, "").strip().lower() in TRUTHY_ENV_VALUES
+
+
+def _get_env_int(name: str, default: int, *, minimum: int = 0) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def _get_env_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, float(raw))
+    except ValueError:
+        return default
+
+
+def _extract_label_names(raw_labels: Any) -> set[str]:
+    names: set[str] = set()
+    if not isinstance(raw_labels, list):
+        return names
+    for item in raw_labels:
+        if isinstance(item, str) and item.strip():
+            names.add(item.strip())
+        elif isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            if name:
+                names.add(name)
+    return names
+
+
+def _extract_dependency_refs(text: str) -> list[int]:
+    refs: list[int] = []
+    seen: set[int] = set()
+    for match in DEPENDS_OR_BLOCKED_RE.finditer(text or ""):
+        num = int(match.group(1))
+        if num not in seen:
+            seen.add(num)
+            refs.append(num)
+    return refs
+
+
+def _extract_linked_issue_refs(text: str) -> set[int]:
+    return {int(m.group(1)) for m in PR_CLOSES_ISSUE_RE.finditer(text or "")}
+
+
+def _extract_actor_login(raw_author: Any) -> str:
+    if isinstance(raw_author, str):
+        return raw_author.strip()
+    if isinstance(raw_author, dict):
+        return str(raw_author.get("login") or "").strip()
+    return ""
+
+
+def _extract_changed_files(raw_files: Any) -> list[str] | None:
+    if not isinstance(raw_files, list):
+        return None
+    paths: list[str] = []
+    for item in raw_files:
+        if isinstance(item, str) and item.strip():
+            paths.append(item.strip())
+        elif isinstance(item, dict):
+            path = str(item.get("path") or "").strip()
+            if path:
+                paths.append(path)
+    return paths
+
+
+def _extract_commit_authors(raw_commits: Any) -> list[str]:
+    if not isinstance(raw_commits, list):
+        return []
+    authors: list[str] = []
+    for commit in raw_commits:
+        if not isinstance(commit, dict):
+            continue
+        raw_authors = commit.get("authors")
+        if isinstance(raw_authors, list):
+            for entry in raw_authors:
+                if isinstance(entry, dict):
+                    login = str(entry.get("login") or entry.get("name") or "").strip()
+                    if login:
+                        authors.append(login)
+        author_obj = commit.get("author")
+        if isinstance(author_obj, dict):
+            user_obj = author_obj.get("user")
+            login = (
+                str(user_obj.get("login") or "").strip()
+                if isinstance(user_obj, dict)
+                else str(author_obj.get("login") or author_obj.get("name") or "").strip()
+            )
+            if login:
+                authors.append(login)
+    return authors
+
+
+def _is_trusted_seed_refresh_pr(pr_data: dict[str, Any]) -> bool:
+    """Return True only when a PR satisfies the 5-condition trusted seed-refresh contract."""
+    if bool(pr_data.get("isDraft")) or bool(pr_data.get("isCrossRepository")):
+        return False
+    if str(pr_data.get("headRefName") or "").strip() != SEED_REFRESH_BRANCH:
+        return False
+    if str(pr_data.get("title") or "").strip() != SEED_REFRESH_TITLE:
+        return False
+    author_login = _extract_actor_login(pr_data.get("author"))
+    if author_login not in TRUSTED_SEED_REFRESH_ACTORS:
+        return False
+    commit_authors = _extract_commit_authors(pr_data.get("commits"))
+    if not commit_authors or any(a not in TRUSTED_SEED_REFRESH_ACTORS for a in commit_authors):
+        return False
+    changed_files = _extract_changed_files(pr_data.get("files"))
+    return changed_files == [SEED_REFRESH_FILE]
+
+
+def _human_review_gate_labels(pr_data: dict[str, Any]) -> list[str]:
+    if _is_trusted_seed_refresh_pr(pr_data):
+        return []
+    labels = _extract_label_names(pr_data.get("labels"))
+    return sorted(labels & HUMAN_REVIEW_GATE_LABELS)
+
+
+def _pr_has_failing_ci(pr_data: dict[str, Any]) -> list[str]:
+    raw_rollup = pr_data.get("statusCheckRollup")
+    if not isinstance(raw_rollup, list):
+        return []
+    items = [item for item in raw_rollup if isinstance(item, dict)]
+    failed, _pending = _classify_ci_rollup(items)
+    return failed
+
+
+def _evaluate_slot_release(
+    current_pr: dict[str, Any] | None,
+    local_head: str,
+) -> list[str]:
+    """Return matched human-review gate labels if the current PR should release the slot."""
+    if not current_pr:
+        return []
+    if str(current_pr.get("state") or "").upper() != "OPEN":
+        return []
+    if bool(current_pr.get("isDraft")):
+        return []
+    pr_head = str(current_pr.get("headRefOid") or "").strip()
+    if local_head and pr_head and local_head != pr_head:
+        return []
+    if _pr_has_failing_ci(current_pr):
+        return []
+    return _human_review_gate_labels(current_pr)
+
+
+def _resolve_relay_state_path(repo_root: Path) -> Path:
+    explicit = os.environ.get(HOOK_STATE_FILE_ENV_VAR, "").strip()
+    if explicit:
+        return Path(explicit)
+    try:
+        proc = _run_cmd(["git", "rev-parse", "--git-dir"], cwd=repo_root, timeout=10)
+        if proc.returncode == 0 and proc.stdout.strip():
+            git_dir = Path(proc.stdout.strip())
+            if not git_dir.is_absolute():
+                git_dir = (repo_root / git_dir).resolve()
+            return git_dir / "fermix_night_relay_state.json"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path(tempfile.gettempdir()) / "fermix_night_relay_state.json"
+
+
+def _default_relay_state() -> dict[str, Any]:
+    return {
+        "completed_count": 0,
+        "completed_issues": [],
+        "attempted_issues": {},
+        "last_head_sha": "",
+        "last_relayed_issue": None,
+        "consecutive_no_progress": 0,
+    }
+
+
+def _load_relay_state(state_path: Path) -> dict[str, Any]:
+    if not state_path.is_file():
+        return _default_relay_state()
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return _default_relay_state()
+        state = _default_relay_state()
+        state["completed_count"] = int(data.get("completed_count") or 0)
+        raw_completed = data.get("completed_issues")
+        if isinstance(raw_completed, list):
+            state["completed_issues"] = [int(x) for x in raw_completed if isinstance(x, int)]
+        raw_attempted = data.get("attempted_issues")
+        if isinstance(raw_attempted, dict):
+            state["attempted_issues"] = {
+                str(k): int(v) for k, v in raw_attempted.items() if isinstance(v, int)
+            }
+        state["last_head_sha"] = str(data.get("last_head_sha") or "")
+        last_issue = data.get("last_relayed_issue")
+        state["last_relayed_issue"] = int(last_issue) if isinstance(last_issue, int) else None
+        state["consecutive_no_progress"] = int(data.get("consecutive_no_progress") or 0)
+        return state
+    except (OSError, json.JSONDecodeError, ValueError, TypeError):
+        return _default_relay_state()
+
+
+def _save_relay_state(state_path: Path, state: dict[str, Any]) -> None:
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _is_git_workspace_clean(repo_root: Path) -> bool:
+    try:
+        proc = _run_cmd(["git", "status", "--porcelain"], cwd=repo_root, timeout=15)
+        return proc.returncode == 0 and not proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _fetch_origin_and_verify_commit(repo_root: Path, merge_commit_sha: str) -> bool:
+    try:
+        fetch_proc = _run_cmd(["git", "fetch", "origin"], cwd=repo_root, timeout=60)
+        if fetch_proc.returncode != 0:
+            return False
+        if not merge_commit_sha:
+            return True
+        anc_proc = _run_cmd(
+            ["git", "merge-base", "--is-ancestor", merge_commit_sha, "origin/main"],
+            cwd=repo_root,
+            timeout=15,
+        )
+        return anc_proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _fetch_gh_json(cmd: list[str], repo_root: Path, timeout: int = 20) -> Any | None:
+    try:
+        proc = _run_cmd(cmd, cwd=repo_root, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+_RELAY_PR_FIELDS = (
+    "number,state,isDraft,mergeStateStatus,mergeCommit,autoMergeRequest,"
+    "labels,statusCheckRollup,headRefOid,headRefName,title,body,author,"
+    "isCrossRepository,commits,files"
+)
+
+
+def _fetch_current_pr_for_relay(repo_root: Path) -> dict[str, Any] | None:
+    data = _fetch_gh_json(["gh", "pr", "view", "--json", _RELAY_PR_FIELDS], repo_root)
+    return data if isinstance(data, dict) else None
+
+
+def _fetch_pr_by_number_for_relay(repo_root: Path, pr_number: int) -> dict[str, Any] | None:
+    data = _fetch_gh_json(
+        ["gh", "pr", "view", str(pr_number), "--json", _RELAY_PR_FIELDS],
+        repo_root,
+    )
+    return data if isinstance(data, dict) else None
+
+
+def _fetch_open_prs_for_relay(repo_root: Path) -> list[dict[str, Any]] | None:
+    data = _fetch_gh_json(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            "100",
+            "--json",
+            "number,state,isDraft,mergeStateStatus,autoMergeRequest,labels,"
+            "statusCheckRollup,headRefName,title,body,author,isCrossRepository",
+        ],
+        repo_root,
+    )
+    if not isinstance(data, list):
+        return None
+    return [item for item in data if isinstance(item, dict)]
+
+
+def _fetch_ready_issues_for_relay(repo_root: Path) -> list[dict[str, Any]] | None:
+    data = _fetch_gh_json(
+        [
+            "gh",
+            "issue",
+            "list",
+            "--label",
+            "agent:ready",
+            "--state",
+            "open",
+            "--limit",
+            "50",
+            "--json",
+            "number,title,body,labels",
+        ],
+        repo_root,
+    )
+    if not isinstance(data, list):
+        return None
+    return [item for item in data if isinstance(item, dict)]
+
+
+def _wait_for_upstream_pr_merge(
+    repo_root: Path,
+    pr_number: int,
+    *,
+    timeout_seconds: float,
+    poll_interval_seconds: float,
+    pr_fetcher: Callable[[Path, int], dict[str, Any] | None],
+    git_fetch_verifier: Callable[[Path, str], bool],
+    sleep_fn: Callable[[float], None] = _time.sleep,
+    monotonic_fn: Callable[[], float] = _time.monotonic,
+) -> tuple[bool, str]:
+    """Deterministically poll an eligible auto-merge upstream PR until MERGED."""
+    deadline = monotonic_fn() + max(0.0, timeout_seconds)
+    while True:
+        pr_data = pr_fetcher(repo_root, pr_number)
+        if not pr_data:
+            return False, f"Upstream PR #{pr_number} metadata unavailable."
+
+        state = str(pr_data.get("state") or "").upper()
+        if state == "MERGED":
+            merge_commit = pr_data.get("mergeCommit")
+            merge_sha = (
+                str(merge_commit.get("oid") or "").strip()
+                if isinstance(merge_commit, dict)
+                else ""
+            )
+            if git_fetch_verifier(repo_root, merge_sha):
+                return True, merge_sha
+            return False, (
+                f"Upstream PR #{pr_number} merged, but origin/main does not contain "
+                f"merge commit {merge_sha[:12] or '<unknown>'}."
+            )
+
+        if state != "OPEN":
+            return False, f"Upstream PR #{pr_number} is {state or 'not OPEN'}."
+        if bool(pr_data.get("isDraft")):
+            return False, f"Upstream PR #{pr_number} is a draft."
+        if not pr_data.get("autoMergeRequest"):
+            return False, f"Upstream PR #{pr_number} does not have auto-merge enabled."
+        labels = _extract_label_names(pr_data.get("labels"))
+        blocking = sorted(labels & BLOCKING_WAIT_LABELS)
+        if blocking and not (
+            _is_trusted_seed_refresh_pr(pr_data)
+            and set(blocking).issubset(HUMAN_REVIEW_GATE_LABELS)
+        ):
+            return False, (
+                f"Upstream PR #{pr_number} carries blocking label(s): {', '.join(blocking)}."
+            )
+        merge_state = str(pr_data.get("mergeStateStatus") or "").upper()
+        if merge_state in CONFLICTING_MERGE_STATES:
+            return False, f"Upstream PR #{pr_number} mergeStateStatus is {merge_state}."
+        failed = _pr_has_failing_ci(pr_data)
+        if failed:
+            return False, (
+                f"Upstream PR #{pr_number} has failing CI check(s): {', '.join(failed[:5])}."
+            )
+
+        remaining = deadline - monotonic_fn()
+        if remaining <= 0:
+            return False, f"Timed out waiting for upstream PR #{pr_number} auto-merge."
+        sleep_fn(min(max(0.0, poll_interval_seconds), remaining))
+
+
+def _build_relay_prompt(
+    *,
+    issue: dict[str, Any],
+    slot_action: str,
+    reason_detail: str,
+) -> str:
+    issue_num = issue.get("number")
+    title = str(issue.get("title") or "").strip()
+    return (
+        f"FERMIX_NIGHT_RELAY ({slot_action}): {reason_detail} "
+        f"Branch fresh from `origin/main` and start Issue #{issue_num}: {title}."
+    )
+
+
+def _record_relay_dispatch(
+    state: dict[str, Any],
+    *,
+    local_head: str,
+    issue_num: int,
+    state_path: Path,
+) -> None:
+    state["completed_count"] = int(state.get("completed_count") or 0) + 1
+    completed = state.get("completed_issues")
+    if isinstance(completed, list) and issue_num not in completed:
+        completed.append(issue_num)
+    attempted = state.get("attempted_issues")
+    if isinstance(attempted, dict):
+        key = str(issue_num)
+        attempted[key] = int(attempted.get(key) or 0) + 1
+    state["last_head_sha"] = local_head
+    state["last_relayed_issue"] = issue_num
+    state["consecutive_no_progress"] = 0
+    _save_relay_state(state_path, state)
+
+
+def handle_night_relay(
+    repo_root: Path = ROOT,
+    *,
+    current_pr_fetcher: Callable[[Path], dict[str, Any] | None] = _fetch_current_pr_for_relay,
+    pr_by_number_fetcher: Callable[
+        [Path, int], dict[str, Any] | None
+    ] = _fetch_pr_by_number_for_relay,
+    open_prs_fetcher: Callable[[Path], list[dict[str, Any]] | None] = _fetch_open_prs_for_relay,
+    ready_issues_fetcher: Callable[
+        [Path], list[dict[str, Any]] | None
+    ] = _fetch_ready_issues_for_relay,
+    git_clean_checker: Callable[[Path], bool] = _is_git_workspace_clean,
+    git_head_getter: Callable[[Path], str | None] = _get_local_head_sha,
+    git_fetch_verifier: Callable[[Path, str], bool] = _fetch_origin_and_verify_commit,
+    sleep_fn: Callable[[float], None] = _time.sleep,
+    monotonic_fn: Callable[[], float] = _time.monotonic,
+) -> dict[str, Any]:
+    """Run opt-in Stop-hook DAG relay with human-review slot decoupling and safety fuses."""
+    if not _is_night_relay_enabled():
+        return {}
+
+    if not git_clean_checker(repo_root):
+        return {}
+
+    max_chain = _get_env_int(HOOK_MAX_CHAIN_ENV_VAR, DEFAULT_HOOK_MAX_CHAIN, minimum=0)
+    wait_timeout = _get_env_float(
+        HOOK_WAIT_TIMEOUT_ENV_VAR, DEFAULT_HOOK_WAIT_TIMEOUT, minimum=0.0
+    )
+    poll_interval = _get_env_float(
+        HOOK_POLL_INTERVAL_ENV_VAR, DEFAULT_HOOK_POLL_INTERVAL, minimum=0.0
+    )
+
+    state_path = _resolve_relay_state_path(repo_root)
+    state = _load_relay_state(state_path)
+    if int(state.get("completed_count") or 0) >= max_chain:
+        return {}
+
+    local_head = git_head_getter(repo_root) or ""
+    last_head = str(state.get("last_head_sha") or "")
+    if last_head and local_head == last_head:
+        state["consecutive_no_progress"] = int(state.get("consecutive_no_progress") or 0) + 1
+        _save_relay_state(state_path, state)
+        return {}
+
+    current_pr = current_pr_fetcher(repo_root)
+    ready_issues = ready_issues_fetcher(repo_root)
+    if not ready_issues:
+        return {}
+    open_prs = open_prs_fetcher(repo_root) or []
+
+    open_pr_numbers: set[int] = set()
+    claimed_issue_numbers: set[int] = set()
+    for pr in open_prs:
+        pr_num = pr.get("number")
+        if isinstance(pr_num, int):
+            open_pr_numbers.add(pr_num)
+        claimed_issue_numbers.update(_extract_linked_issue_refs(str(pr.get("body") or "")))
+
+    completed_issues = set(state.get("completed_issues") or [])
+    attempted_issues: dict[str, int] = dict(state.get("attempted_issues") or {})
+
+    # (b) Human-Review Slot Decoupling
+    gate_labels = _evaluate_slot_release(current_pr, local_head)
+    if current_pr is not None and gate_labels:
+        awaiting_pr_num = current_pr.get("number")
+        awaiting_blockers: set[int] = set(open_pr_numbers)
+        if isinstance(awaiting_pr_num, int):
+            awaiting_blockers.add(awaiting_pr_num)
+        awaiting_blockers.update(
+            _extract_linked_issue_refs(str(current_pr.get("body") or ""))
+        )
+
+        for issue in ready_issues:
+            issue_num = issue.get("number")
+            if not isinstance(issue_num, int):
+                continue
+            if issue_num in completed_issues or issue_num in claimed_issue_numbers:
+                continue
+            if int(attempted_issues.get(str(issue_num)) or 0) >= DEFAULT_HOOK_MAX_RETRIES:
+                continue
+            deps = _extract_dependency_refs(str(issue.get("body") or ""))
+            if any(dep in awaiting_blockers for dep in deps):
+                continue
+            _record_relay_dispatch(
+                state,
+                local_head=local_head,
+                issue_num=issue_num,
+                state_path=state_path,
+            )
+            prompt = _build_relay_prompt(
+                issue=issue,
+                slot_action="release-slot-awaiting-human",
+                reason_detail=(
+                    f"PR #{awaiting_pr_num} awaits human review "
+                    f"({', '.join(gate_labels)}) with healthy CI; releasing slot."
+                ),
+            )
+            return {
+                "decision": "block",
+                "reason": prompt,
+                "relay": {
+                    "slot_action": "release-slot-awaiting-human",
+                    "awaiting_human_pr": awaiting_pr_num,
+                    "gate_labels": gate_labels,
+                    "next_issue": issue_num,
+                },
+            }
+        return {}
+
+    # (c) Standard DAG relay & deterministic zero-token wait-for-auto-merge
+    for issue in ready_issues:
+        issue_num = issue.get("number")
+        if not isinstance(issue_num, int):
+            continue
+        if issue_num in completed_issues or issue_num in claimed_issue_numbers:
+            continue
+        if int(attempted_issues.get(str(issue_num)) or 0) >= DEFAULT_HOOK_MAX_RETRIES:
+            continue
+        deps = _extract_dependency_refs(str(issue.get("body") or ""))
+        open_deps = [dep for dep in deps if dep in open_pr_numbers]
+        if not open_deps:
+            _record_relay_dispatch(
+                state,
+                local_head=local_head,
+                issue_num=issue_num,
+                state_path=state_path,
+            )
+            prompt = _build_relay_prompt(
+                issue=issue,
+                slot_action="next-ready",
+                reason_detail="No open blockers on next agent:ready issue.",
+            )
+            return {
+                "decision": "block",
+                "reason": prompt,
+                "relay": {
+                    "slot_action": "next-ready",
+                    "next_issue": issue_num,
+                },
+            }
+
+        upstream_pr = open_deps[0]
+        merged, detail = _wait_for_upstream_pr_merge(
+            repo_root,
+            upstream_pr,
+            timeout_seconds=wait_timeout,
+            poll_interval_seconds=poll_interval,
+            pr_fetcher=pr_by_number_fetcher,
+            git_fetch_verifier=git_fetch_verifier,
+            sleep_fn=sleep_fn,
+            monotonic_fn=monotonic_fn,
+        )
+        if not merged:
+            return {}
+        _record_relay_dispatch(
+            state,
+            local_head=local_head,
+            issue_num=issue_num,
+            state_path=state_path,
+        )
+        prompt = _build_relay_prompt(
+            issue=issue,
+            slot_action="after-auto-merge",
+            reason_detail=(
+                f"Upstream PR #{upstream_pr} auto-merged "
+                f"({detail[:12] if detail else 'verified'}) into origin/main."
+            ),
+        )
+        return {
+            "decision": "block",
+            "reason": prompt,
+            "relay": {
+                "slot_action": "after-auto-merge",
+                "upstream_pr": upstream_pr,
+                "merge_commit": detail,
+                "next_issue": issue_num,
+            },
+        }
+
+    return {}
+
+
 def handle_stop(
     repo_root: Path = ROOT,
     *,
@@ -1079,6 +1725,7 @@ def handle_stop(
     github_checker: Callable[[Path], list[str]] | None = None,
     local_gate_runner: Callable[[Path], list[str]] | None = None,
     ci_checker: Callable[[Path, bool], list[str]] = check_pr_ci_status,
+    relay_handler: Callable[[Path], dict[str, Any]] | None = None,
     policy: HookPolicy | None = None,
 ) -> dict[str, Any]:
     active_policy = policy if policy is not None else DEFAULT_POLICY
@@ -1117,6 +1764,10 @@ def handle_stop(
             "decision": "block",
             "reason": "UTC+8 off-peak stop gate blocked: " + " ".join(blockers),
         }
+    if _is_night_relay_enabled():
+        if relay_handler is not None:
+            return relay_handler(repo_root)
+        return handle_night_relay(repo_root)
     return {}
 
 
