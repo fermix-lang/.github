@@ -53,6 +53,11 @@ on:
         required: false
         type: string
         default: "SHA256SUMS"
+      dry_run:
+        description: Validate inputs, stage assets, and verify checksums without attesting or publishing a GitHub Release
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,6 +67,9 @@ jobs:
     name: Stage, Attest & Publish Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: release-${{ github.repository }}-${{ inputs.release_mode }}-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
@@ -120,8 +128,8 @@ jobs:
           fi
 
           checksum_file="${INPUT_CHECKSUM_FILENAME:-SHA256SUMS}"
-          if [[ "${checksum_file}" == *"/"* ]]; then
-            echo "::error::checksum_filename must be a basename without slashes: '${checksum_file}'." >&2
+          if [[ "${checksum_file}" == *"/"* || "${checksum_file}" == "." || "${checksum_file}" == ".." ]]; then
+            echo "::error::checksum_filename must be a basename without slashes or dot segments: '${checksum_file}'." >&2
             exit 1
           fi
 
@@ -207,7 +215,7 @@ jobs:
           )
 
       - name: Attest build provenance
-        if: ${{ inputs.attest && github.event_name != 'pull_request' }}
+        if: ${{ inputs.attest && !inputs.dry_run && github.event_name != 'pull_request' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release-assets/*
@@ -223,6 +231,7 @@ jobs:
           CHECKSUM_FILENAME: ${{ steps.meta.outputs.checksum_filename }}
           INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
           INPUT_GENERATE_NOTES: ${{ inputs.generate_notes }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
           GH_SHA: ${{ github.sha }}
           GH_REF_TYPE: ${{ github.ref_type }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -248,6 +257,12 @@ jobs:
               echo "- Workflow run: https://github.com/${GH_REPOSITORY}/actions/runs/${GH_RUN_ID}"
               echo "- Checksums: \`${CHECKSUM_FILENAME}\` (SHA-256)"
             } > "${notes_file}"
+          fi
+
+          if [ "${INPUT_DRY_RUN}" = "true" ]; then
+            echo "[dry-run] Would publish release '${TAG}' (mode=${RELEASE_MODE}, prerelease=${IS_PRERELEASE}, title='${RELEASE_NAME}', target=${GH_SHA}) in ${GH_REPOSITORY} with ${#assets[@]} asset(s):"
+            printf '  - %s\n' "${assets[@]}"
+            exit 0
           fi
 
           if [ "${RELEASE_MODE}" = "nightly" ]; then
