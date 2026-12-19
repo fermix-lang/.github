@@ -356,6 +356,39 @@ class GraphQLBatchingTests(unittest.TestCase):
             (101,),
         )
 
+    def test_graphql_connection_truncation_fails_closed(self) -> None:
+        node = _make_graphql_pr_node(200, label_names=["seed-refresh"])
+        node["title"] = "chore(seed): refresh bootstrap/seed/fermix1.c"
+        node["labels"] = {
+            "pageInfo": {"hasNextPage": True},
+            "nodes": [{"name": "seed-refresh"}],
+        }
+        node["files"] = {
+            "pageInfo": {"hasNextPage": True},
+            "nodes": [{"path": "bootstrap/seed/fermix1.c"}],
+        }
+        node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"] = {
+            "hasNextPage": True
+        }
+        pr = refresh.normalize_graphql_pr(node)
+        self.assertTrue(pr["labels_truncated"])
+        self.assertTrue(pr["files_truncated"])
+        self.assertTrue(pr["contexts_truncated"])
+        self.assertFalse(refresh.is_seed_refresh_exempt_pr(pr))
+        self.assertTrue(refresh._has_failing_status_check(pr))
+        self.assertEqual(
+            refresh.classify_pr_tier_and_lanes(
+                ["docs/guide.md"],
+                DominoV2SchedulerTests.SAMPLE_ROUTES,
+                files_truncated=True,
+            ),
+            ("root", ()),
+        )
+        self.assertEqual(refresh.select_domino_refresh_targets([pr]), ())
+
+        # Query must request pageInfo.hasNextPage on PRs, labels, files, and contexts.
+        self.assertGreaterEqual(refresh.OPEN_PRS_GRAPHQL_QUERY.count("hasNextPage"), 4)
+
     def test_fetch_open_prs_graphql_raises_on_cli_or_graphql_error(self) -> None:
         def fail_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="HTTP 502")
@@ -690,6 +723,22 @@ class DominoV2SchedulerTests(unittest.TestCase):
         ):
             tier, _ = refresh.classify_pr_tier_and_lanes([path], self.SAMPLE_ROUTES)
             self.assertEqual(tier, "root", path)
+
+    def test_root_coupling_pattern_precedes_docs_only_for_docs_abi(self) -> None:
+        routes = {
+            "docs_only_patterns": ["docs/**", "README.md"],
+            "lanes": {
+                "docs_lane": {"tier": "leaf", "patterns": ["docs/**", "README.md"]},
+            },
+        }
+        self.assertEqual(
+            refresh.classify_pr_tier_and_lanes(["docs/abi.md"], routes),
+            ("root", ("docs_lane",)),
+        )
+        self.assertEqual(
+            refresh.classify_pr_tier_and_lanes(["docs/guide.md"], routes),
+            ("docs_only", ("docs_lane",)),
+        )
 
     def test_inflight_root_pauses_domino_but_failed_root_triggers_failover(self) -> None:
         behind_leaf = _make_pr(20, merge_state="BEHIND")
