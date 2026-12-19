@@ -18,7 +18,7 @@ Thanks for contributing to **Fermix** and its real-world systems wheel ecosystem
 
 - **Wheel-Driven Dogfooding**: If building a real Fermix library exposes a compiler, checker, codegen, or FFI bug, do **not** silently work around it—file a minimal `.fmx` reproduction in `fermix-lang/fermix` or fix it alongside your test.
 - **Mechanical gates over prose**: Every language or governance rule must be backed by automated checks. Never hand-edit inside `<!-- AUTO:START -->` / `<!-- AUTO:END -->` markers in `profile/README*.md`.
-- **Branch & PR conventions**: Work on a focused branch (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `agent/*`), never push directly to `main`. Use an English Conventional Commits PR title and place a plain `## 简体中文` section before `## Summary` (no `<details>` wrapper so GitHub Mobile renders it immediately).
+- **Branch & PR conventions**: Work on a focused branch (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `agent/*`), never push directly to `main`. Use an English Conventional Commits PR title and place a collapsible `<details><summary>简体中文</summary>...</details>` section before `## Summary` (enforced by `scripts/verify_governance.py`; legacy `## 简体中文` headings are rejected).
 - **Dual licensing**: Contributions are submitted under the repository's dual license (**Apache-2.0 OR MulanPSL-2.0**).
 
 ## Typical Workflow
@@ -36,12 +36,15 @@ Thanks for contributing to **Fermix** and its real-world systems wheel ecosystem
   - `perf(codegen): eliminate redundant slice bounds checks`
   - `chore(ci): pin reusable workflow SHA`
 - **Tracking references (CI-enforced)**: PRs whose type is `feat`, `fix`, or `perf` must include a tracking reference accepted by `scripts/verify_governance.py`, e.g. `Refs: #123`, `Fixes #123`, `Check: #123 keyword`, a full GitHub issue/discussion URL, or an explicit `Tracking: none` declaration.
-- **Bilingual PR body skeleton** (plain `## 简体中文` before `## Summary`, with `## Verification` checkboxes):
+- **Bilingual PR body skeleton** (collapsible `<details><summary>简体中文</summary>` before `## Summary`, with `## Verification` checkboxes):
 
 ```markdown
-## 简体中文
+<details>
+<summary>简体中文</summary>
 
 用简体中文说明改了什么、为什么改以及影响范围。
+
+</details>
 
 ## Summary
 
@@ -76,7 +79,7 @@ Refs: #123
 
 - **以造真实基建检验编译器**：编写纯 Fermix 轮子时若暴露编译器前端、区间证明、代码生成或 FFI 缺陷，**严禁静默绕过**，请提交最小 `.fmx` 复现或在同批 PR 直接修复。
 - **机械门禁优先**：禁止手动修改 `profile/README*.md` 中 `<!-- AUTO:START -->` 与 `<!-- AUTO:END -->` 之间的自动生成区块。
-- **分支与 PR 规范**：统一从最新 `main` 拉取独立分支提交 PR（禁止直推 `main`），分支前缀统一使用：`feat/*`、`fix/*`、`docs/*`、`chore/*`、`agent/*`。PR 标题采用英文 Conventional Commits，正文顶部（`## Summary` 之前）直接使用原生 `## 简体中文` 章节（不套 `<details>`）并如实勾选实跑验证项。
+- **分支与 PR 规范**：统一从最新 `main` 拉取独立分支提交 PR（禁止直推 `main`），分支前缀统一使用：`feat/*`、`fix/*`、`docs/*`、`chore/*`、`agent/*`。PR 标题采用英文 Conventional Commits，正文顶部（`## Summary` 之前）使用 `<details><summary>简体中文</summary>...</details>` 折叠章节（`scripts/verify_governance.py` 门禁要求，旧的 `## 简体中文` 标题会被拒绝）并如实勾选实跑验证项。
 - **双协议承诺**：所有贡献默认遵循仓库的 **Apache-2.0 OR MulanPSL-2.0** 双开源协议。
 
 ## 三步工作流
@@ -89,4 +92,4 @@ Refs: #123
 
 - **Commit / PR 标题**：使用英文 Conventional Commits，例如 `feat(stage1): add @export resilient generic VWT dispatch`、`fix(checker): reject overlapping inout borrows`、`docs(org): clarify safe-subset zero-UB boundary`、`perf(codegen): eliminate redundant slice bounds checks`、`chore(ci): pin reusable workflow SHA`。
 - **追踪引用（CI 强制）**：`feat` / `fix` / `perf` 类型 PR 必须在正文包含 `scripts/verify_governance.py` 认可的追踪引用，例如 `Refs: #123`、`Fixes #123`、`Check: #123 keyword`、完整 GitHub Issue/Discussion 链接，或显式声明 `Tracking: none`。
-- **双语 PR 正文骨架**：顶层原生 `## 简体中文` 放在 `## Summary` 之前，并附 `## Verification` 勾选清单与追踪引用。
+- **双语 PR 正文骨架**：`<details><summary>简体中文</summary>...</details>` 折叠块放在 `## Summary` 之前，并附 `## Verification` 勾选清单与追踪引用。
