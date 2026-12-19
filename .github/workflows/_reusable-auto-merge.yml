@@ -54,7 +54,7 @@ jobs:
 
           pr_json=$(gh pr view "$PR_NUMBER" \
             --repo "$REPO" \
-            --json number,body,title,author,commits,files,isDraft,isCrossRepository,autoMergeRequest,labels,mergeable,headRefName)
+            --json number,body,title,author,commits,files,isDraft,isCrossRepository,autoMergeRequest,labels,mergeable,headRefName,mergeStateStatus,statusCheckRollup)
 
           blocker_refs=$(python3 .fermix-control-plane/scripts/auto_merge_policy.py \
             --pr-json "$pr_json" \
@@ -95,8 +95,25 @@ jobs:
 
           action=$(printf '%s' "$decision_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["action"])')
           if [ "$action" = "enable" ]; then
-            gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash
-            echo "Enabled auto-merge (--auto --squash) on PR #${PR_NUMBER}."
+            merge_err="$(mktemp)"
+            if gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash 2>"$merge_err"; then
+              rm -f "$merge_err"
+              echo "Enabled auto-merge (--auto --squash) on PR #${PR_NUMBER}."
+            elif grep -qi "clean status" "$merge_err"; then
+              rm -f "$merge_err"
+              if python3 .fermix-control-plane/scripts/auto_merge_policy.py \
+                --pr-json "$pr_json" \
+                --check-clean-ready > /dev/null; then
+                gh pr merge "$PR_NUMBER" --repo "$REPO" --squash
+                echo "PR #${PR_NUMBER} is CLEAN with all checks green; merged via --squash."
+              else
+                echo "::warning::PR #${PR_NUMBER} reported clean status, but statusCheckRollup is empty/pending/non-green; failing closed without merging."
+              fi
+            else
+              cat "$merge_err" >&2
+              rm -f "$merge_err"
+              exit 1
+            fi
           elif [ "$action" = "disable" ]; then
             gh pr merge "$PR_NUMBER" --repo "$REPO" --disable-auto
             echo "Disabled auto-merge (--disable-auto) on PR #${PR_NUMBER}."

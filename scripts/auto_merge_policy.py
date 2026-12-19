@@ -409,6 +409,35 @@ def evaluate_auto_merge(
     )
 
 
+_GREEN_CHECK_CONCLUSIONS: frozenset[str] = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+
+
+def all_status_checks_green(status_checks: Any) -> bool:
+    """Return True iff statusCheckRollup has at least one check and all are completed & green."""
+    if not isinstance(status_checks, list | tuple) or not status_checks:
+        return False
+    for entry in status_checks:
+        if not isinstance(entry, dict):
+            return False
+        typename = str(entry.get("__typename") or "").strip()
+        if typename == "StatusContext" or ("state" in entry and "status" not in entry):
+            if str(entry.get("state") or "").strip().upper() != "SUCCESS":
+                return False
+            continue
+        status = str(entry.get("status") or "").strip().upper()
+        conclusion = str(entry.get("conclusion") or "").strip().upper()
+        if status != "COMPLETED" or conclusion not in _GREEN_CHECK_CONCLUSIONS:
+            return False
+    return True
+
+
+def is_pr_clean_and_green(pr: dict[str, Any]) -> bool:
+    """Return True iff PR mergeStateStatus is CLEAN and all status checks are green."""
+    if str(pr.get("mergeStateStatus") or "").strip().upper() != "CLEAN":
+        return False
+    return all_status_checks_green(pr.get("statusCheckRollup"))
+
+
 def _extract_commit_authors(pr: dict[str, Any]) -> tuple[str, ...]:
     authors: list[str] = []
     for commit in pr.get("commits") or []:
@@ -454,6 +483,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print extracted Blocked by / Depends on refs (space-separated) and exit.",
     )
+    parser.add_argument(
+        "--check-clean-ready",
+        action="store_true",
+        help="Exit 0 iff mergeStateStatus is CLEAN and all statusCheckRollup entries are green.",
+    )
     return parser.parse_args(argv)
 
 
@@ -466,6 +500,11 @@ def main(argv: list[str] | None = None) -> int:
         refs = extract_blocked_by_refs(body)
         print(" ".join(str(r) for r in refs))
         return 0
+
+    if args.check_clean_ready:
+        ready = is_pr_clean_and_green(pr)
+        print("true" if ready else "false")
+        return 0 if ready else 1
 
     raw_labels = pr.get("labels") or []
     labels = [
