@@ -692,5 +692,295 @@ class VerifyGovernanceTraeHooksTests(unittest.TestCase):
         self.assertEqual(gov.validate_trae_hooks(ROOT), [])
 
 
+class NightRelayAndSlotDecouplingTests(unittest.TestCase):
+    def _base_env(self, state_file: Path, **overrides: str) -> dict[str, str]:
+        env = {
+            guard.NIGHT_RELAY_ENV_VAR: "1",
+            guard.HOOK_STATE_FILE_ENV_VAR: str(state_file),
+            guard.HOOK_MAX_CHAIN_ENV_VAR: "3",
+            guard.HOOK_WAIT_TIMEOUT_ENV_VAR: "60",
+            guard.HOOK_POLL_INTERVAL_ENV_VAR: "10",
+        }
+        env.update(overrides)
+        return env
+
+    def _healthy_pr(self, number: int = 100, **overrides: object) -> dict[str, object]:
+        data: dict[str, object] = {
+            "number": number,
+            "state": "OPEN",
+            "isDraft": False,
+            "isCrossRepository": False,
+            "mergeStateStatus": "CLEAN",
+            "autoMergeRequest": {"enabledAt": "2026-12-19T00:00:00Z"},
+            "labels": [],
+            "headRefOid": "1" * 40,
+            "headRefName": f"feat/pr-{number}",
+            "title": f"feat: PR #{number}",
+            "body": f"Closes #{number + 100}",
+            "author": {"login": "octocat"},
+            "commits": [],
+            "files": [{"path": "docs/notes.md"}],
+            "statusCheckRollup": [
+                {"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}
+            ],
+        }
+        data.update(overrides)
+        return data
+
+    def test_disabled_by_default_preserves_existing_stop_behavior(self) -> None:
+        t_off = datetime(2026, 12, 16, 22, 0, tzinfo=BJ)
+        relay_mock = mock.Mock(return_value={"decision": "block", "reason": "should not run"})
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(guard.NIGHT_RELAY_ENV_VAR, None)
+            res = guard.handle_stop(
+                ROOT,
+                now=t_off,
+                git_checker=lambda _r: [],
+                github_checker=lambda _r: [],
+                local_gate_runner=lambda _r: [],
+                ci_checker=lambda _r, _p: [],
+                relay_handler=relay_mock,
+            )
+        self.assertEqual(res, {})
+        relay_mock.assert_not_called()
+
+        with mock.patch.dict(os.environ, {guard.NIGHT_RELAY_ENV_VAR: "0"}):
+            self.assertEqual(guard.handle_night_relay(ROOT), {})
+
+    def test_human_review_slot_decoupling_dispatches_independent_sibling(self) -> None:
+        current_pr = self._healthy_pr(
+            number=101,
+            labels=[{"name": "review:deep"}],
+            body="Closes #201",
+        )
+        ready_issues = [
+            {"number": 201, "title": "Already claimed", "body": "", "labels": []},
+            {
+                "number": 202,
+                "title": "Depends on awaiting-human PR",
+                "body": "Depends on #101",
+                "labels": [],
+            },
+            {
+                "number": 203,
+                "title": "Blocked by linked issue",
+                "body": "Blocked by #201",
+                "labels": [],
+            },
+            {
+                "number": 204,
+                "title": "Independent sibling task",
+                "body": "Ready to implement independently.",
+                "labels": [],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            with mock.patch.dict(os.environ, self._base_env(state_file)):
+                res = guard.handle_night_relay(
+                    ROOT,
+                    current_pr_fetcher=lambda _r: current_pr,
+                    open_prs_fetcher=lambda _r: [current_pr],
+                    ready_issues_fetcher=lambda _r: ready_issues,
+                    git_clean_checker=lambda _r: True,
+                    git_head_getter=lambda _r: "1" * 40,
+                )
+            self.assertEqual(res.get("decision"), "block")
+            relay = res.get("relay", {})
+            self.assertEqual(relay.get("slot_action"), "release-slot-awaiting-human")
+            self.assertEqual(relay.get("awaiting_human_pr"), 101)
+            self.assertEqual(relay.get("gate_labels"), ["review:deep"])
+            self.assertEqual(relay.get("next_issue"), 204)
+            self.assertIn("origin/main", res.get("reason", ""))
+            self.assertIn("#204", res.get("reason", ""))
+
+    def test_trusted_seed_refresh_does_not_trigger_human_slot_release(self) -> None:
+        seed_pr = self._healthy_pr(
+            number=105,
+            isDraft=False,
+            isCrossRepository=False,
+            headRefName="chore/seed-refresh",
+            title="chore(seed): refresh bootstrap/seed/fermix1.c",
+            author={"login": "github-actions[bot]"},
+            commits=[{"authors": [{"login": "github-actions[bot]"}]}],
+            files=[{"path": "bootstrap/seed/fermix1.c"}],
+            labels=[{"name": "seed-break-glass"}, {"name": "review:deep"}],
+        )
+        self.assertTrue(guard._is_trusted_seed_refresh_pr(seed_pr))
+        self.assertEqual(guard._evaluate_slot_release(seed_pr, "1" * 40), [])
+
+    def test_human_review_with_failing_ci_does_not_release_slot(self) -> None:
+        failing_pr = self._healthy_pr(
+            number=106,
+            labels=[{"name": "review:deep"}],
+            statusCheckRollup=[
+                {"name": "tests", "status": "COMPLETED", "conclusion": "FAILURE"}
+            ],
+        )
+        self.assertEqual(guard._evaluate_slot_release(failing_pr, "1" * 40), [])
+
+    def test_auto_merge_upstream_pr_polls_verifies_and_dispatches(self) -> None:
+        merge_sha = "c" * 40
+        open_upstream = self._healthy_pr(number=50, autoMergeRequest={"enabledAt": "t0"})
+        merged_upstream = self._healthy_pr(
+            number=50,
+            state="MERGED",
+            mergeCommit={"oid": merge_sha},
+        )
+        poll_responses = iter([open_upstream, merged_upstream])
+        slept: list[float] = []
+        clock = iter([0.0, 0.0, 10.0])
+        verified: list[str] = []
+
+        def fake_verify(_r: Path, sha: str) -> bool:
+            verified.append(sha)
+            return True
+
+        ready_issues = [
+            {"number": 300, "title": "Follow-up task", "body": "Depends on #50"},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            with mock.patch.dict(os.environ, self._base_env(state_file)):
+                res = guard.handle_night_relay(
+                    ROOT,
+                    current_pr_fetcher=lambda _r: None,
+                    pr_by_number_fetcher=lambda _r, _n: next(poll_responses),
+                    open_prs_fetcher=lambda _r: [open_upstream],
+                    ready_issues_fetcher=lambda _r: ready_issues,
+                    git_clean_checker=lambda _r: True,
+                    git_head_getter=lambda _r: "a" * 40,
+                    git_fetch_verifier=fake_verify,
+                    sleep_fn=slept.append,
+                    monotonic_fn=lambda: next(clock),
+                )
+        self.assertEqual(slept, [10.0])
+        self.assertEqual(verified, [merge_sha])
+        self.assertEqual(res.get("decision"), "block")
+        self.assertEqual(res.get("relay", {}).get("slot_action"), "after-auto-merge")
+        self.assertEqual(res.get("relay", {}).get("next_issue"), 300)
+
+    def test_upstream_pr_disqualifiers_exit_cleanly(self) -> None:
+        cases = {
+            "failing_ci": self._healthy_pr(
+                number=60,
+                statusCheckRollup=[
+                    {"name": "build", "status": "COMPLETED", "conclusion": "FAILURE"}
+                ],
+            ),
+            "draft": self._healthy_pr(number=60, isDraft=True),
+            "conflicting": self._healthy_pr(number=60, mergeStateStatus="CONFLICTING"),
+            "dirty_merge_state": self._healthy_pr(number=60, mergeStateStatus="DIRTY"),
+            "no_automerge": self._healthy_pr(number=60, autoMergeRequest=None),
+            "human_review": self._healthy_pr(number=60, labels=[{"name": "impact:tcb"}]),
+        }
+        ready_issues = [
+            {"number": 310, "title": "Waiter", "body": "Blocked by #60"},
+        ]
+        for label, bad_pr in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                state_file = Path(td) / "state.json"
+                with mock.patch.dict(os.environ, self._base_env(state_file)):
+                    res = guard.handle_night_relay(
+                        ROOT,
+                        current_pr_fetcher=lambda _r: None,
+                        pr_by_number_fetcher=lambda _r, _n, p=bad_pr: p,
+                        open_prs_fetcher=lambda _r, p=bad_pr: [p],
+                        ready_issues_fetcher=lambda _r: ready_issues,
+                        git_clean_checker=lambda _r: True,
+                        git_head_getter=lambda _r: "a" * 40,
+                        git_fetch_verifier=lambda _r, _s: True,
+                        sleep_fn=lambda _s: None,
+                        monotonic_fn=lambda: 0.0,
+                    )
+                self.assertEqual(res, {})
+
+    def test_wait_timeout_exits_cleanly(self) -> None:
+        upstream = self._healthy_pr(number=70)
+        ready_issues = [{"number": 320, "title": "Waiter", "body": "Depends on #70"}]
+        clock = iter([0.0, 30.0, 61.0])
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            with mock.patch.dict(os.environ, self._base_env(state_file)):
+                res = guard.handle_night_relay(
+                    ROOT,
+                    current_pr_fetcher=lambda _r: None,
+                    pr_by_number_fetcher=lambda _r, _n: upstream,
+                    open_prs_fetcher=lambda _r: [upstream],
+                    ready_issues_fetcher=lambda _r: ready_issues,
+                    git_clean_checker=lambda _r: True,
+                    git_head_getter=lambda _r: "a" * 40,
+                    git_fetch_verifier=lambda _r, _s: True,
+                    sleep_fn=lambda _s: None,
+                    monotonic_fn=lambda: next(clock),
+                )
+        self.assertEqual(res, {})
+
+    def test_safety_fuses_dirty_max_chain_and_no_progress(self) -> None:
+        ready_issues = [{"number": 400, "title": "Next", "body": ""}]
+        with tempfile.TemporaryDirectory() as td:
+            state_file = Path(td) / "state.json"
+            with mock.patch.dict(os.environ, self._base_env(state_file)):
+                # Dirty workspace fuse
+                self.assertEqual(
+                    guard.handle_night_relay(
+                        ROOT,
+                        git_clean_checker=lambda _r: False,
+                        ready_issues_fetcher=lambda _r: ready_issues,
+                    ),
+                    {},
+                )
+
+                # Max-chain fuse
+                state_file.write_text(
+                    json.dumps(
+                        {
+                            "completed_count": 3,
+                            "completed_issues": [1, 2, 3],
+                            "attempted_issues": {},
+                            "last_head_sha": "old",
+                            "last_relayed_issue": 3,
+                            "consecutive_no_progress": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    guard.handle_night_relay(
+                        ROOT,
+                        git_clean_checker=lambda _r: True,
+                        git_head_getter=lambda _r: "new",
+                        ready_issues_fetcher=lambda _r: ready_issues,
+                    ),
+                    {},
+                )
+
+                # Infinite-loop no-progress fuse
+                state_file.write_text(
+                    json.dumps(
+                        {
+                            "completed_count": 1,
+                            "completed_issues": [1],
+                            "attempted_issues": {"1": 1},
+                            "last_head_sha": "same_sha",
+                            "last_relayed_issue": 1,
+                            "consecutive_no_progress": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    guard.handle_night_relay(
+                        ROOT,
+                        git_clean_checker=lambda _r: True,
+                        git_head_getter=lambda _r: "same_sha",
+                        ready_issues_fetcher=lambda _r: ready_issues,
+                    ),
+                    {},
+                )
+                saved = json.loads(state_file.read_text(encoding="utf-8"))
+                self.assertEqual(saved["consecutive_no_progress"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
