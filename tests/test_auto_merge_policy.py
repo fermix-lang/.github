@@ -194,6 +194,156 @@ class AutoMergePolicyTests(unittest.TestCase):
         self.assertEqual(payload["action"], "disable")
         self.assertFalse(payload["eligible"])
 
+    def test_seed_refresh_exempts_seed_break_glass_for_bot_and_org_sync_token(self) -> None:
+        # Bot-authored seed-refresh PR (GITHUB_TOKEN path)
+        by_bot = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=["seed-break-glass"],
+            mergeable_state="MERGEABLE",
+            head_ref_name="chore/seed-refresh",
+            title="chore(seed): refresh bootstrap/seed/fermix1.c",
+            author_login="github-actions[bot]",
+            commit_authors=["github-actions[bot]"],
+            changed_files=["bootstrap/seed/fermix1.c"],
+        )
+        self.assertTrue(by_bot.eligible)
+        self.assertEqual(by_bot.action, "enable")
+        self.assertEqual(by_bot.blocking_labels, ())
+
+        # Org-sync PAT PR (like fermix#315: human PR author, bot commit author)
+        by_pat = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=False,
+            labels=["seed-break-glass"],
+            mergeable_state="MERGEABLE",
+            head_ref_name="chore/seed-refresh",
+            title="chore(seed): refresh bootstrap/seed/fermix1.c",
+            author_login="3y3y3y-huaiji",
+            commit_authors=["github-actions[bot]"],
+            changed_files=["bootstrap/seed/fermix1.c"],
+        )
+        self.assertTrue(by_pat.eligible)
+        self.assertEqual(by_pat.action, "enable")
+        self.assertEqual(by_pat.blocking_labels, ())
+
+    def test_seed_break_glass_still_blocks_manual_spoofed_or_mixed_prs(self) -> None:
+        cases: list[tuple[str, str, str, str, list[str], list[str]]] = [
+            # Manual/feature branch carrying seed-break-glass
+            (
+                "feature-branch",
+                "fix/manual-seed-edit",
+                "fix(seed): manual edit",
+                "human-dev",
+                ["human-dev"],
+                ["bootstrap/seed/fermix1.c"],
+            ),
+            # Spoofed title on feature branch
+            (
+                "spoofed-title-wrong-branch",
+                "feat/spoof",
+                "chore(seed): refresh bootstrap/seed/fermix1.c",
+                "github-actions[bot]",
+                ["github-actions[bot]"],
+                ["bootstrap/seed/fermix1.c"],
+            ),
+            # Right branch and title, but human commit author
+            (
+                "human-commit-on-seed-branch",
+                "chore/seed-refresh",
+                "chore(seed): refresh bootstrap/seed/fermix1.c",
+                "human-dev",
+                ["human-dev"],
+                ["bootstrap/seed/fermix1.c"],
+            ),
+            # Extra file modified alongside bootstrap/seed/fermix1.c
+            (
+                "extra-file",
+                "chore/seed-refresh",
+                "chore(seed): refresh bootstrap/seed/fermix1.c",
+                "github-actions[bot]",
+                ["github-actions[bot]"],
+                ["bootstrap/seed/fermix1.c", "scripts/verify-bootstrap.py"],
+            ),
+            # Wrong title on chore/seed-refresh
+            (
+                "wrong-title",
+                "chore/seed-refresh",
+                "chore: unrelated change",
+                "github-actions[bot]",
+                ["github-actions[bot]"],
+                ["bootstrap/seed/fermix1.c"],
+            ),
+        ]
+        for (
+            name,
+            head_ref_name,
+            title,
+            author_login,
+            commit_authors,
+            changed_files,
+        ) in cases:
+            decision = amp.evaluate_auto_merge(
+                is_draft=False,
+                is_cross_repository=False,
+                auto_merge_enabled=True,
+                labels=["seed-break-glass"],
+                mergeable_state="MERGEABLE",
+                head_ref_name=head_ref_name,
+                title=title,
+                author_login=author_login,
+                commit_authors=commit_authors,
+                changed_files=changed_files,
+            )
+            self.assertFalse(decision.eligible, msg=name)
+            self.assertEqual(decision.action, "disable", msg=name)
+            self.assertEqual(decision.blocking_labels, ("seed-break-glass",), msg=name)
+
+        # Additional blocking label must still block even on trusted seed-refresh PR
+        with_other_label = amp.evaluate_auto_merge(
+            is_draft=False,
+            is_cross_repository=False,
+            auto_merge_enabled=True,
+            labels=["seed-break-glass", "do-not-merge"],
+            mergeable_state="MERGEABLE",
+            head_ref_name="chore/seed-refresh",
+            title="chore(seed): refresh bootstrap/seed/fermix1.c",
+            author_login="github-actions[bot]",
+            commit_authors=["github-actions[bot]"],
+            changed_files=["bootstrap/seed/fermix1.c"],
+        )
+        self.assertFalse(with_other_label.eligible)
+        self.assertEqual(with_other_label.action, "disable")
+        self.assertEqual(with_other_label.blocking_labels, ("do-not-merge",))
+
+    def test_cli_seed_refresh_exemption_and_workflow_fields(self) -> None:
+        pr_json = json.dumps(
+            {
+                "number": 315,
+                "title": "chore(seed): refresh bootstrap/seed/fermix1.c",
+                "body": "Automated refresh of `bootstrap/seed/fermix1.c`",
+                "author": {"login": "3y3y3y-huaiji"},
+                "commits": [{"authors": [{"login": "github-actions[bot]"}]}],
+                "files": [{"path": "bootstrap/seed/fermix1.c"}],
+                "isDraft": False,
+                "isCrossRepository": False,
+                "autoMergeRequest": None,
+                "labels": [{"name": "seed-break-glass"}],
+                "mergeable": "MERGEABLE",
+                "headRefName": "chore/seed-refresh",
+            }
+        )
+        buf = StringIO()
+        with redirect_stdout(buf):
+            rc = amp.main(["--pr-json", pr_json])
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertTrue(payload["eligible"])
+        self.assertEqual(payload["action"], "enable")
+        self.assertEqual(payload["blocking_labels"], [])
+
     def test_reusable_workflow_least_privilege_and_sha_pin(self) -> None:
         wf = (ROOT / ".github" / "workflows" / "_reusable-auto-merge.yml").read_text(
             encoding="utf-8"
@@ -205,6 +355,7 @@ class AutoMergePolicyTests(unittest.TestCase):
         self.assertIn("--auto --squash", wf)
         self.assertIn("--disable-auto", wf)
         self.assertIn("headRefName", wf)
+        self.assertIn("author,commits,files", wf)
 
 
 if __name__ == "__main__":
