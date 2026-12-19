@@ -38,6 +38,14 @@ BLOCKED_BRANCH_PREFIXES: tuple[str, ...] = (
 )
 
 SEED_BREAK_GLASS_LABEL = "seed-break-glass"
+SEED_REFRESH_EXEMPT_LABELS: frozenset[str] = frozenset(
+    {
+        SEED_BREAK_GLASS_LABEL,
+        "review:deep",
+        "impact:seed",
+        "impact:abi",
+    }
+)
 SEED_REFRESH_BRANCH = "chore/seed-refresh"
 SEED_REFRESH_TITLE = "chore(seed): refresh bootstrap/seed/fermix1.c"
 SEED_REFRESH_FILE = "bootstrap/seed/fermix1.c"
@@ -73,7 +81,8 @@ def is_trusted_seed_refresh_pr(
     """Return True only for an automated Stage-1 seed-refresh PR matching the exact contract.
 
     All of the following must hold so that manual/human PRs or spoofed titles cannot
-    bypass the `seed-break-glass` auto-merge block:
+    bypass the auto-applied `seed-break-glass` / `review:deep` / `impact:seed` /
+    `impact:abi` auto-merge blocks:
     1. Same-repository, non-draft PR.
     2. Exact head branch `chore/seed-refresh`.
     3. Exact PR title `chore(seed): refresh bootstrap/seed/fermix1.c`.
@@ -172,7 +181,7 @@ def evaluate_auto_merge(
     label_set = {lbl.strip().lower() for lbl in labels if lbl and lbl.strip()}
     effective_blocking_labels = label_set & BLOCKING_LABELS
     if seed_refresh_exempt:
-        effective_blocking_labels = effective_blocking_labels - {SEED_BREAK_GLASS_LABEL}
+        effective_blocking_labels = effective_blocking_labels - SEED_REFRESH_EXEMPT_LABELS
 
     hit_labels = tuple(sorted(effective_blocking_labels))
     if hit_labels:
@@ -205,8 +214,9 @@ def evaluate_auto_merge(
         )
 
     reason = (
-        "trusted automated seed-refresh PR exempt from seed-break-glass"
-        if seed_refresh_exempt and SEED_BREAK_GLASS_LABEL in label_set
+        "trusted automated seed-refresh PR exempt from auto-applied "
+        "review/impact/seed-break-glass labels"
+        if seed_refresh_exempt and (label_set & SEED_REFRESH_EXEMPT_LABELS)
         else "same-repo non-draft PR with no blocking labels or open blockers"
     )
     return AutoMergeDecision(
