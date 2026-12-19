@@ -33,6 +33,11 @@ on:
         required: false
         type: number
         default: 1
+      root_aging_threshold:
+        description: Promote top eligible BEHIND Root PR after this many consecutive docs_only/leaf commits on base branch (0 disables)
+        required: false
+        type: number
+        default: 3
     secrets:
       ci_bot_token:
         description: Optional fine-grained token to auto-update PR branches via GitHub API
@@ -79,6 +84,7 @@ jobs:
           DOMINO_MODE: ${{ inputs.domino_mode }}
           MAX_DOMINO_REFRESHES: ${{ inputs.max_domino_refreshes }}
           MAX_LEAF_BATCH: ${{ inputs.max_leaf_batch }}
+          ROOT_AGING_THRESHOLD: ${{ inputs.root_aging_threshold }}
           EVENT_NAME: ${{ github.event_name }}
           TARGET_SHA: ${{ github.sha }}
           BEFORE_SHA: ${{ github.event.before }}
@@ -254,7 +260,13 @@ jobs:
 
           declare -A domino_selected=()
           if [ "${DOMINO_MODE}" = "true" ]; then
-            domino_args=(--select-domino --with-reason)
+            root_aging_int=$(ROOT_AGING_THRESHOLD="$ROOT_AGING_THRESHOLD" python3 -c 'import os; print(int(float(os.environ.get("ROOT_AGING_THRESHOLD", "3"))))')
+            domino_args=(
+              --select-domino
+              --with-reason
+              --count-fast-merges-ref "$TARGET_SHA"
+              --root-aging-threshold "$root_aging_int"
+            )
             if [ -f ".github/ci-routes.json" ]; then
               domino_args+=(--ci-routes ".github/ci-routes.json")
             fi
@@ -283,7 +295,7 @@ jobs:
           for n in items:
               print(n)
           ')
-            echo "Domino v2 mode (max=${MAX_DOMINO_REFRESHES}, max_leaf_batch=${MAX_LEAF_BATCH}): ${domino_json}"
+            echo "Domino v2 mode (max=${MAX_DOMINO_REFRESHES}, max_leaf_batch=${MAX_LEAF_BATCH}, root_aging_threshold=${root_aging_int}): ${domino_json}"
           fi
 
           short_sha="${TARGET_SHA:0:7}"
