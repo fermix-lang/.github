@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,6 +53,8 @@ class PreToolUseTests(unittest.TestCase):
             "git push origin refs/heads/main",
             "git reset --hard HEAD~1",
             "echo ok && git -C /tmp/repo reset --hard",
+            "gh pr merge 42 --squash",
+            "GH_TOKEN=abc gh -R fermix-lang/fermix pr merge 10",
         )
         for cmd in dangerous:
             with self.subTest(cmd=cmd):
@@ -70,6 +73,7 @@ class PreToolUseTests(unittest.TestCase):
             "git status -s",
             "git push origin feat/org-doc-tavern-and-trae-hooks",
             "python3 -m unittest discover -s tests -v",
+            "gh pr view 42 --json state",
         )
         for cmd in safe:
             with self.subTest(cmd=cmd):
@@ -82,6 +86,7 @@ class PreToolUseTests(unittest.TestCase):
     def test_blocks_protected_file_paths_for_writes(self) -> None:
         protected = (
             "TODO.md",
+            "todo.md",
             "./TODO.md",
             str(ROOT / "TODO.md"),
             ".trae/hooks.json",
@@ -990,6 +995,126 @@ class NightRelayAndSlotDecouplingTests(unittest.TestCase):
                 )
                 saved = json.loads(state_file.read_text(encoding="utf-8"))
                 self.assertEqual(saved["consecutive_no_progress"], 1)
+
+
+class SharedCoreHardeningTests(unittest.TestCase):
+    def test_ci_rollup_deduplicates_superseded_cancelled_and_failed_runs(self) -> None:
+        items: list[dict[str, Any]] = [
+            {
+                "name": "Build",
+                "status": "COMPLETED",
+                "conclusion": "CANCELLED",
+                "completedAt": "2026-12-20T01:00:00Z",
+            },
+            {
+                "name": "Build",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "completedAt": "2026-12-20T01:05:00Z",
+            },
+            {
+                "name": "Lint",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "id": 10,
+            },
+            {
+                "name": "Lint",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "id": 20,
+            },
+            {
+                "name": "NoTs",
+                "status": "COMPLETED",
+                "conclusion": "CANCELLED",
+            },
+            {
+                "name": "NoTs",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+            },
+        ]
+        failed, pending = guard._classify_ci_rollup(items)
+        self.assertEqual(failed, ["Lint"])
+        self.assertEqual(pending, [])
+
+    def test_run_local_gate_sets_skip_env_to_prevent_recursion(self) -> None:
+        captured: list[dict[str, str] | None] = []
+
+        def fake_run_cmd(
+            cmd: list[str],
+            cwd: Path,
+            timeout: int = 60,
+            *,
+            env: dict[str, str] | None = None,
+        ) -> subprocess.CompletedProcess[str]:
+            del cwd, timeout
+            captured.append(env)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        policy = guard.HookPolicy(
+            local_gate_commands=(
+                guard.LocalGateCommand(label="echo", command=("{python}", "-c", "pass"), timeout=5),
+            )
+        )
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TRAE_HOOK_SKIP_LOCAL_GATE", None)
+            with mock.patch.object(guard, "_run_cmd", side_effect=fake_run_cmd):
+                self.assertEqual(guard.run_local_gate(ROOT, policy=policy), [])
+        self.assertEqual(len(captured), 1)
+        self.assertIsNotNone(captured[0])
+        assert captured[0] is not None
+        self.assertEqual(captured[0].get("TRAE_HOOK_SKIP_LOCAL_GATE"), "1")
+
+    def test_fetch_pending_via_gh_ignores_merged_or_closed_pr_checkboxes(self) -> None:
+        def fake_run_cmd(
+            cmd: list[str],
+            cwd: Path,
+            timeout: int = 60,
+            *,
+            env: dict[str, str] | None = None,
+        ) -> subprocess.CompletedProcess[str]:
+            del cwd, timeout, env
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    json.dumps(
+                        {
+                            "number": 9,
+                            "title": "done",
+                            "body": "- [ ] stale task",
+                            "state": "MERGED",
+                            "isDraft": False,
+                        }
+                    ),
+                    "",
+                )
+            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+
+        with mock.patch.object(guard, "_run_cmd", side_effect=fake_run_cmd):
+            self.assertEqual(guard._fetch_pending_via_gh(ROOT), [])
+
+    def test_check_trae_hook_guard_sync_detects_drift_and_accepts_mirror(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            scripts_dir = target / "scripts"
+            scripts_dir.mkdir()
+            canon_guard = (ROOT / "scripts" / "trae_hook_guard.py").read_bytes()
+            canon_policy = (ROOT / "scripts" / "trae_hook_policy.json").read_bytes()
+            (scripts_dir / "trae_hook_guard.py").write_bytes(canon_guard)
+            (scripts_dir / "trae_hook_policy.json").write_bytes(canon_policy)
+            self.assertEqual(gov.check_trae_hook_guard_sync(target, ROOT), [])
+
+            (scripts_dir / "trae_hook_guard.py").write_text("# drifted\n", encoding="utf-8")
+            errs = gov.check_trae_hook_guard_sync(target, ROOT)
+            self.assertTrue(any("drifted" in e for e in errs))
+
+            (scripts_dir / "trae_hook_guard.py").write_bytes(canon_guard)
+            (scripts_dir / "trae_hook_policy.json").write_text("{bad", encoding="utf-8")
+            errs = gov.check_trae_hook_guard_sync(target, ROOT)
+            self.assertTrue(any("invalid policy" in e for e in errs))
 
 
 if __name__ == "__main__":

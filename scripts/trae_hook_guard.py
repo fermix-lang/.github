@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trae Hook guard for fermix-lang/.github control plane (pure Python 3 stdlib)."""
+"""Shared Trae Hook guard engine for fermix-lang repositories (pure Python 3 stdlib)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -477,6 +477,33 @@ def _is_protected_branch_refspec(
     return target in protected_branches
 
 
+def _is_gh_pr_merge(tokens: list[str]) -> bool:
+    """Return True if a shell command segment invokes `gh pr merge`."""
+    if not tokens:
+        return False
+    idx = 0
+    while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
+        idx += 1
+    if idx >= len(tokens) or os.path.basename(tokens[idx]) != "gh":
+        return False
+    idx += 1
+    positional: list[str] = []
+    opts_with_value = {"-R", "--repo", "--hostname"}
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in opts_with_value:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        positional.append(tok)
+        if len(positional) >= 2:
+            break
+        idx += 1
+    return positional[:2] == ["pr", "merge"]
+
+
 def check_shell_command(
     command: str,
     *,
@@ -520,6 +547,12 @@ def check_shell_command(
                 for target in targets:
                     if HOME_OR_ROOT_TARGET_RE.match(target):
                         return f"Blocked destructive `rm -rf` targeting root/home path: `{target}`."
+
+        if _is_gh_pr_merge(seg):
+            return (
+                "Blocked `gh pr merge`: unattended agents must not self-merge PRs. "
+                "Push your branch and wait for review/auto-merge."
+            )
 
         git_info = _extract_git_subcommand(seg)
         if git_info is None:
@@ -593,6 +626,10 @@ def check_file_path(
 
     if rel in active_policy.protected_exact_paths:
         return f"Blocked modification of protected control-plane file: `{rel}`."
+    if rel.lower() == "todo.md" and any(
+        p.lower() == "todo.md" for p in active_policy.protected_exact_paths
+    ):
+        return f"Blocked modification of forbidden root TODO file: `{rel}`."
     for prefix in active_policy.protected_dir_prefixes:
         if rel == prefix or rel.startswith(f"{prefix}/"):
             return f"Blocked modification under protected directory `{prefix}/`: `{rel}`."
@@ -683,10 +720,17 @@ def handle_pre_tool_use(
     return {}
 
 
-def _run_cmd(cmd: list[str], cwd: Path, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+def _run_cmd(
+    cmd: list[str],
+    cwd: Path,
+    timeout: int = 60,
+    *,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
         cwd=str(cwd),
+        env=env,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -754,7 +798,7 @@ def _fetch_pending_via_gh(
     """Check current branch PR and in-progress issues via `gh` CLI; None if gh unavailable."""
     try:
         pr_proc = _run_cmd(
-            ["gh", "pr", "view", "--json", "number,title,body"],
+            ["gh", "pr", "view", "--json", "number,title,body,state,isDraft"],
             cwd=repo_root,
             timeout=15,
         )
@@ -767,11 +811,14 @@ def _fetch_pending_via_gh(
     if pr_proc.returncode == 0 and pr_proc.stdout.strip():
         try:
             pr_data = json.loads(pr_proc.stdout)
-            unchecked = _count_unchecked_items(str(pr_data.get("body") or ""))
-            if unchecked > 0:
-                blockers.append(
-                    f"Open PR #{pr_data.get('number')} has {unchecked} unchecked `- [ ]` task(s)."
-                )
+            pr_state = str(pr_data.get("state") or "").upper()
+            if pr_state not in {"MERGED", "CLOSED"}:
+                unchecked = _count_unchecked_items(str(pr_data.get("body") or ""))
+                if unchecked > 0:
+                    blockers.append(
+                        f"Open PR #{pr_data.get('number')} has {unchecked} "
+                        "unchecked `- [ ]` task(s)."
+                    )
         except json.JSONDecodeError:
             pass
     elif "gh: command not found" in pr_proc.stderr or "not logged" in pr_proc.stderr.lower():
@@ -875,6 +922,13 @@ CI_FAILURE_CONCLUSIONS: frozenset[str] = frozenset(
         "ERROR",
     }
 )
+CI_SUCCESS_CONCLUSIONS: frozenset[str] = frozenset(
+    {
+        "SUCCESS",
+        "NEUTRAL",
+        "SKIPPED",
+    }
+)
 CI_PENDING_STATES: frozenset[str] = frozenset(
     {
         "QUEUED",
@@ -884,6 +938,16 @@ CI_PENDING_STATES: frozenset[str] = frozenset(
         "REQUESTED",
         "EXPECTED",
     }
+)
+_CI_TIMESTAMP_KEYS: tuple[str, ...] = (
+    "completedAt",
+    "completed_at",
+    "startedAt",
+    "started_at",
+    "updatedAt",
+    "updated_at",
+    "createdAt",
+    "created_at",
 )
 
 
@@ -898,18 +962,98 @@ def _get_local_head_sha(repo_root: Path) -> str | None:
     return sha if len(sha) >= 40 else None
 
 
+def _parse_ci_timestamp(raw: Any) -> float | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.timestamp()
+    except ValueError:
+        return None
+
+
+def _ci_item_latest_timestamp(item: dict[str, Any]) -> float | None:
+    best: float | None = None
+    for key in _CI_TIMESTAMP_KEYS:
+        ts = _parse_ci_timestamp(item.get(key))
+        if ts is not None and (best is None or ts > best):
+            best = ts
+    return best
+
+
+def _ci_item_numeric_id(item: dict[str, Any]) -> int | None:
+    for key in ("id", "databaseId"):
+        raw_id = item.get(key)
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+            return raw_id
+        if isinstance(raw_id, str) and raw_id.strip().isdigit():
+            return int(raw_id.strip())
+    return None
+
+
+def _select_latest_ci_item(entries: list[tuple[int, dict[str, Any]]]) -> dict[str, Any]:
+    """Select the newest run for a check name so superseded CANCELLED/failed runs do not stick."""
+    if len(entries) == 1:
+        return entries[0][1]
+
+    enriched: list[tuple[int, dict[str, Any], float | None, int | None]] = [
+        (idx, item, _ci_item_latest_timestamp(item), _ci_item_numeric_id(item))
+        for idx, item in entries
+    ]
+    if any(ts is not None for _, _, ts, _ in enriched):
+        winner = max(
+            enriched,
+            key=lambda e: (
+                1 if e[2] is not None else 0,
+                e[2] if e[2] is not None else float("-inf"),
+                e[3] if e[3] is not None else -1,
+                e[0],
+            ),
+        )
+        return winner[1]
+
+    if any(num_id is not None for _, _, _, num_id in enriched):
+        winner = max(
+            enriched,
+            key=lambda e: (
+                1 if e[3] is not None else 0,
+                e[3] if e[3] is not None else -1,
+                e[0],
+            ),
+        )
+        return winner[1]
+
+    def _no_ts_rank(entry: tuple[int, dict[str, Any], float | None, int | None]) -> tuple[int, int]:
+        idx, item, _, _ = entry
+        conclusion = str(item.get("conclusion") or "").upper()
+        state = str(item.get("state") or "").upper()
+        is_cancelled = conclusion in {"CANCELLED", "STALE"} or state in {"CANCELLED", "STALE"}
+        return (0 if is_cancelled else 1, idx)
+
+    return max(enriched, key=_no_ts_rank)[1]
+
+
 def _classify_ci_rollup(items: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
-    """Return (failed_check_names, pending_check_names) from GitHub check-run/status items."""
-    failed: list[str] = []
-    pending: list[str] = []
-    for item in items:
+    """Return deduplicated (failed_check_names, pending_check_names) from GitHub check items."""
+    grouped: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for idx, item in enumerate(items):
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or item.get("context") or "unnamed-check").strip()
-        status = str(item.get("status") or "").upper()
-        conclusion = str(item.get("conclusion") or "").upper()
-        state = str(item.get("state") or "").upper()
+        grouped.setdefault(name, []).append((idx, item))
 
+    failed: list[str] = []
+    pending: list[str] = []
+    for name, entries in grouped.items():
+        latest = _select_latest_ci_item(entries)
+        status = str(latest.get("status") or "").upper()
+        conclusion = str(latest.get("conclusion") or "").upper()
+        state = str(latest.get("state") or "").upper()
+
+        if conclusion in CI_SUCCESS_CONCLUSIONS or state in CI_SUCCESS_CONCLUSIONS:
+            continue
         if conclusion in CI_FAILURE_CONCLUSIONS or state in CI_FAILURE_CONCLUSIONS:
             failed.append(name)
         elif (
@@ -1058,11 +1202,13 @@ def run_local_gate(
         return []
 
     active_policy = policy if policy is not None else DEFAULT_POLICY
+    gate_env = dict(os.environ)
+    gate_env["TRAE_HOOK_SKIP_LOCAL_GATE"] = "1"
     blockers: list[str] = []
     for gate in active_policy.local_gate_commands:
         cmd = [sys.executable if token == "{python}" else token for token in gate.command]
         try:
-            proc = _run_cmd(cmd, cwd=repo_root, timeout=gate.timeout)
+            proc = _run_cmd(cmd, cwd=repo_root, timeout=gate.timeout, env=gate_env)
             if proc.returncode != 0:
                 detail = (proc.stderr or proc.stdout).strip().splitlines()
                 tail = detail[-1] if detail else f"exit code {proc.returncode}"
@@ -1807,7 +1953,9 @@ def _fail_closed_policy_response(event: str, error: PolicyValidationError) -> di
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Trae Hook guard for fermix-lang/.github")
+    parser = argparse.ArgumentParser(
+        description="Shared Trae Hook guard for fermix-lang repositories"
+    )
     parser.add_argument(
         "--event",
         required=True,
