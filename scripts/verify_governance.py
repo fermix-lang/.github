@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -411,6 +413,51 @@ def validate_trae_hooks(
     return errors
 
 
+def _validate_trae_hook_policy_file(repo_root: Path) -> list[str]:
+    """Validate `scripts/trae_hook_policy.json` when present using the canonical parser."""
+    policy_path = repo_root / "scripts" / "trae_hook_policy.json"
+    if not policy_path.is_file():
+        return []
+    guard_path = Path(__file__).resolve().parent / "trae_hook_guard.py"
+    spec = importlib.util.spec_from_file_location("_fermix_trae_hook_guard", guard_path)
+    if spec is None or spec.loader is None:
+        return ["scripts/trae_hook_policy.json: unable to load canonical trae_hook_guard.py"]
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    try:
+        raw = json.loads(policy_path.read_text(encoding="utf-8"))
+        mod.parse_policy_dict(raw)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        return [f"scripts/trae_hook_policy.json: invalid policy ({exc})"]
+    return []
+
+
+def check_trae_hook_guard_sync(target_root: Path, canonical_root: Path = ROOT) -> list[str]:
+    """Verify a child repository mirrors the canonical hook engine and has a valid policy JSON."""
+    errors: list[str] = []
+    canonical_guard = canonical_root / "scripts" / "trae_hook_guard.py"
+    target_guard = target_root / "scripts" / "trae_hook_guard.py"
+    target_policy = target_root / "scripts" / "trae_hook_policy.json"
+    if not canonical_guard.is_file():
+        return ["Missing canonical scripts/trae_hook_guard.py in control plane."]
+    if not target_guard.is_file():
+        errors.append("Missing scripts/trae_hook_guard.py (expected mirror of .github core).")
+    else:
+        canon_hash = hashlib.sha256(canonical_guard.read_bytes()).hexdigest()
+        target_hash = hashlib.sha256(target_guard.read_bytes()).hexdigest()
+        if canon_hash != target_hash:
+            errors.append(
+                f"scripts/trae_hook_guard.py ({target_hash[:12]}) drifted from canonical "
+                f"fermix-lang/.github engine ({canon_hash[:12]})."
+            )
+    if not target_policy.is_file():
+        errors.append("Missing required declarative scripts/trae_hook_policy.json.")
+    else:
+        errors.extend(_validate_trae_hook_policy_file(target_root))
+    return errors
+
+
 def check_brand_hygiene(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     for ext in ("*.md", "*.yml", "*.yaml", "*.py"):
@@ -803,6 +850,7 @@ def main() -> int:
     pr_only = "--pr-only" in args
     check_pr = "--check-pr" in args or pr_only
     check_workflows = "--check-workflows" in args
+    check_hook_sync = "--check-hook-sync" in args
     repo_hygiene = "--repo-hygiene" in args
 
     all_errors: list[str] = []
@@ -817,6 +865,15 @@ def main() -> int:
             all_errors.extend(check_actions_sha_pinning(target_root))
             all_errors.extend(check_domino_refresh_contract(target_root))
         all_errors.extend(validate_trae_hooks(target_root))
+        all_errors.extend(_validate_trae_hook_policy_file(target_root))
+    if check_hook_sync:
+        sync_idx = args.index("--check-hook-sync")
+        sync_root = (
+            Path(args[sync_idx + 1]).resolve()
+            if sync_idx + 1 < len(args) and not args[sync_idx + 1].startswith("--")
+            else Path.cwd()
+        )
+        all_errors.extend(check_trae_hook_guard_sync(sync_root))
     if repo_hygiene:
         rh_idx = args.index("--repo-hygiene")
         rh_root = (
@@ -825,7 +882,7 @@ def main() -> int:
             else Path.cwd()
         )
         all_errors.extend(check_license_and_trademark_hygiene(rh_root))
-    elif not check_workflows and not pr_only:
+    elif not check_workflows and not check_hook_sync and not pr_only:
         all_errors.extend(check_required_and_forbidden_files())
         all_errors.extend(check_profile_markers())
         all_errors.extend(check_actions_sha_pinning())
@@ -834,6 +891,7 @@ def main() -> int:
         all_errors.extend(
             validate_trae_hooks(require_present=os.environ.get("GITHUB_ACTIONS") == "true")
         )
+        all_errors.extend(_validate_trae_hook_policy_file(ROOT))
     if check_pr:
         pr_title = os.environ.get("PR_TITLE", "")
         pr_body = os.environ.get("PR_BODY", "")
