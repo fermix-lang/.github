@@ -873,7 +873,7 @@ def _fetch_pending_via_rest(
     }
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = "Bearer " + token
 
     blockers: list[str] = []
     query = urllib.parse.urlencode({"state": "open", "labels": in_progress_label})
@@ -1100,7 +1100,7 @@ def _fetch_commit_ci_via_public_rest(repo_root: Path, head_sha: str) -> list[dic
     }
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = "Bearer " + token
     url = f"https://api.github.com/repos/{slug}/commits/{head_sha}/check-runs"
     req = urllib.request.Request(url, headers=headers)
     try:
