@@ -14,14 +14,14 @@ All domain experts use `D1..DN` identifiers so they never collide with core `00`
 ## Domain Experts (`D1`–`D9`)
 
 - **D1 ABI & Calling-Convention Auditor**: Audits LP64/ILP32/LLP64/AAPCS64/RISC-V struct layout, padding, `sret`, versioned binary headers (`"FMX1"`), monotonic VWT/PWT hot-upgrade contracts, and trap-hook unwinding FFI hazards.
-- **D2 Crypto, PQ & GM Interop Auditor**: Audits `FMXPKG1` package signing, AND-hybrid signature schemes, SM3/SM2 compliance, NIST post-quantum algorithms (`ML-DSA-65`, `SLH-DSA`), 8-byte `key_id` collision risks, and fail-closed Ring 3-B caps.
+- **D2 Crypto, PQ & GM Interop Auditor**: Audits `FMXPKG1` package signing, AND-hybrid signature schemes, SM3/SM2 compliance, NIST post-quantum algorithms (`ML-DSA-65`/`ML-DSA-87`, `SLH-DSA`), 8-byte `key_id` collision risks, and fail-closed Ring 3-B caps.
 - **D3 Capability & Privilege-Boundary Auditor**: Audits L1–L5 monotonic capability attenuation, `allow_caps` bypasses, contravariant `using(...)` escalation, `raw(...)` blind spots, and confused-deputy/TOCTOU hazards.
 - **D4 Formal, Spec-to-Code & Math-Statement Auditor**: Audits Lean 4 kernel integrity (zero `sorry`, zero extra axioms, no `native_decide`/`unsafe`/`extern` leaks), three-way drift across proofs, specifications, and C23/Fermix implementations, and mathematical statement fidelity (non-vacuity, quantifier/edge-case soundness, `Nat`/real-analysis traps, flagging `[Vacuous/Statement Drift]`).
 - **D5 Embedded, Kernel & Host-FFI Integrator**: Audits embedding into Linux kernels, Android NDK, HarmonyOS, musl, MSVC, bare-metal MCUs, and freestanding C89–C23 headers.
 - **D6 Cross-Repo Toolchain & Artifact Pipeline Auditor**: Audits multi-repo supply chains across `fermix-lang/*`, toolchain version pins, Stage-2 bootstrap determinism, cache-key invalidation, release artifact verification, and rollback paths.
 - **D7 Native Codegen & Hardware RTL Auditor**: Audits pure-Fermix native machine-code backends (instruction selection, register allocation, ELF/Mach-O/PE emission, calling-convention lowering) and FPGA/RTL synthesis or timing/simulation contracts.
 - **D8 Extensibility & Seams Architect**: Audits new compiler/tooling extension points against the 6 Open Seams and 3 Sealed Redlines (Discussion `#430`), checking versioned `FcoreV2`/`HirCfg` wire-envelope compatibility, `@vendor.attr(...)` span preservation (no `::` regression), canonical diagnostic JSON / SARIF layering, out-of-process analyzer isolation, `edition`/capability gating, and build-graph separation.
-- **D9 Spec-vs-Impl Parity & 1.0 Standard Auditor**: Audits parity between `SPEC.md`, EBNF grammar, diagnostic registries, and Stage-1 implementation (`bootstrap/stage1/src/`), flagging Stage-0-only error codes (`E0101`, `E2003`, `E3006`, `E3007`, `E3008`), token-only `comptime` fuel, unspecified evaluation order or FP semantics, missing normative 1.0 chapters, and Conformance Suite gaps.
+- **D9 Spec-vs-Impl Parity & 1.0 Standard Auditor**: Audits parity between `SPEC.md`, EBNF grammar, diagnostic registries, and Stage-1 implementation (`bootstrap/stage1/src/`), flagging remaining Stage-0-only error codes (`E0101`, `E2003`, `E3006`), token-only `comptime` fuel, unspecified evaluation order or FP semantics, missing normative 1.0 chapters, and Conformance Suite gaps.
 
 ## Fermix Co-Activation Pairs
 
@@ -38,5 +38,5 @@ All domain experts use `D1..DN` identifiers so they never collide with core `00`
 - Run deterministic `scripts/abi_diff.py` and `verify-governance.py` / `verify_governance.py` checks before activating `D1`–`D9`.
 - For `D4`, include Lean 4 `#print axioms` and build logs before any formal critique.
 - For `D6` and `12`, include live `gh pr checks` / workflow SHA-pin verification outputs.
-- For `D8`, include `FcoreV2`/`HirCfg` schema-envelope diffs, unknown-`@vendor.*` attr handling fixtures, and confirmation of zero macro / `dlopen` / ADR-15 bypass regressions.
-- For `D9`, include a `SPEC.md`-vs-Stage-1 diagnostic code diff, EBNF keyword coverage check, and `comptime`/evaluation-order conformance test outputs.
+- For `D8`, run `scripts/verify-sealed-redlines.py` and `tests/test_ir_non_bypass_ratchet.py`, and include `FcoreV2`/`HirCfg` schema-envelope diffs and unknown-`@vendor.*` attr fixtures.
+- For `D9`, include a `SPEC.md`-vs-Stage-1 diagnostic code diff, `tests/test_ir_non_bypass_ratchet.py`, EBNF keyword coverage check, and `comptime`/evaluation-order conformance test outputs.
