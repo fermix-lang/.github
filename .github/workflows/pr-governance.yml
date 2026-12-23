@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: true
+      check_yaml:
+        description: Whether to run full-repository YAML static syntax and duplicate-key checks on caller repositories
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -38,7 +43,7 @@ jobs:
       issues: read
     steps:
       - name: Checkout caller repository
-        if: inputs.run_actionlint || inputs.check_workflows
+        if: inputs.run_actionlint || inputs.check_workflows || inputs.check_yaml
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
@@ -123,6 +128,10 @@ jobs:
       - name: Enforce caller workflow SHA pinning, tag consistency & supply-chain hygiene
         if: inputs.check_workflows && (steps.changes.outputs.workflows_changed == 'true' || steps.changes.outputs.hooks_changed == 'true')
         run: python3 .fermix-control-plane/scripts/verify_governance.py --check-workflows .
+
+      - name: Check full-repository YAML static syntax & duplicate keys
+        if: inputs.check_yaml
+        run: python3 .fermix-control-plane/scripts/verify_governance.py --check-yaml .
 
       - name: Check child repository license & trademark hygiene
         if: inputs.run_actionlint || inputs.check_workflows

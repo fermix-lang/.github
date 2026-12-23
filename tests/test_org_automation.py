@@ -517,6 +517,7 @@ class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
         )
         self.assertIn("workflow_call:", pr_gov)
         self.assertIn("verify_governance.py --pr-only", pr_gov)
+        self.assertIn("verify_governance.py --check-yaml .", pr_gov)
         self.assertIn("sync_issue_checklist.py --dry-run --strict", pr_gov)
         self.assertIn("fetch-depth: 2", pr_gov)
         self.assertIn("id: changes", pr_gov)
@@ -533,6 +534,36 @@ class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
         self.assertIn("workflow_call:", refresh_wf)
         self.assertIn("scripts/pr_refresh_policy.py", refresh_wf)
         self.assertIn("<!-- gate-refresh:", refresh_wf)
+
+
+
+class YamlSyntaxGateTests(unittest.TestCase):
+    def test_workspace_yaml_files_pass(self) -> None:
+        self.assertEqual(gov.check_yaml_syntax(ROOT), [])
+
+    def test_catches_broken_multiline_scalar_duplicate_keys_and_tabs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "broken.yml").write_text(
+                "name: Broken\non:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: |\n          printf 'hello\n' world\n",
+                encoding="utf-8",
+            )
+            (root / "dup.yaml").write_text("a: 1\na: 2\n", encoding="utf-8")
+            (root / "tabs.yml").write_text("a:\n\tb: 1\n", encoding="utf-8")
+            (wf_dir / "no_jobs.yml").write_text("name: Empty\non:\n  push:\n", encoding="utf-8")
+
+            errors = gov.check_yaml_syntax(root)
+            joined = "\n".join(errors)
+            self.assertIn("broken.yml", joined)
+            self.assertIn("dup.yaml", joined)
+            self.assertIn("duplicate key", joined)
+            self.assertIn("tabs.yml", joined)
+            self.assertIn("leading tab", joined)
+            self.assertIn("no_jobs.yml", joined)
+            self.assertIn("missing top-level `jobs`", joined)
 
 
 if __name__ == "__main__":
