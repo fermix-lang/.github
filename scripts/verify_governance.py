@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -845,6 +846,142 @@ def check_domino_refresh_contract(repo_root: Path | None = None) -> list[str]:
     return errors
 
 
+
+_YAML_SKIP_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".fermix-control-plane",
+        ".lake",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".venv",
+        "__pycache__",
+        "node_modules",
+        "target",
+    }
+)
+_YAML_TAB_INDENT_RE = re.compile(r"^[ ]*\t")
+
+
+def _discover_yaml_files(root: Path) -> list[Path]:
+    """Return tracked (or workspace) .yml/.yaml files under *root*, sorted."""
+    if (root / ".git").exists():
+        proc = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "*.yml", "*.yaml"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            found: list[Path] = []
+            for rel in proc.stdout.splitlines():
+                rel_clean = rel.strip()
+                if not rel_clean:
+                    continue
+                candidate = root / rel_clean
+                if candidate.is_file():
+                    found.append(candidate)
+            return sorted(found)
+
+    files: list[Path] = []
+    for ext in ("*.yml", "*.yaml"):
+        for candidate in root.rglob(ext):
+            if not candidate.is_file():
+                continue
+            rel_parts = candidate.relative_to(root).parts
+            if any(part in _YAML_SKIP_DIRS for part in rel_parts[:-1]):
+                continue
+            files.append(candidate)
+    return sorted(set(files))
+
+
+def _check_yaml_files_with_pyyaml(root: Path, files: list[Path], yaml_mod: Any) -> list[str]:
+    class _UniqueKeySafeLoader(yaml_mod.SafeLoader):  # type: ignore[misc]
+        pass
+
+    def _construct_mapping(loader: Any, node: Any, deep: bool = False) -> dict[Any, Any]:
+        mapping: dict[Any, Any] = {}
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise yaml_mod.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r}",
+                    key_node.start_mark,
+                )
+            mapping[key] = loader.construct_object(value_node, deep=deep)
+        return mapping
+
+    _UniqueKeySafeLoader.add_constructor(
+        yaml_mod.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+        _construct_mapping,
+    )
+
+    errors: list[str] = []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if _YAML_TAB_INDENT_RE.match(line):
+                errors.append(
+                    f"{rel}:{lineno}: leading tab character in YAML indentation is forbidden"
+                )
+                break
+        try:
+            docs = list(yaml_mod.load_all(text, Loader=_UniqueKeySafeLoader))
+        except Exception as exc:
+            msg = " | ".join(part.strip() for part in str(exc).splitlines() if part.strip())
+            errors.append(f"{rel}: YAML syntax/duplicate-key error: {msg}")
+            continue
+
+        if rel.startswith(".github/workflows/"):
+            if not docs or not isinstance(docs[0], dict):
+                errors.append(f"{rel}: workflow root document must be a YAML mapping")
+            else:
+                doc = docs[0]
+                if "jobs" not in doc:
+                    errors.append(f"{rel}: workflow is missing top-level `jobs` key")
+                if "on" not in doc and True not in doc:
+                    errors.append(f"{rel}: workflow is missing top-level `on` key")
+    return errors
+
+
+def check_yaml_syntax(root: Path = ROOT) -> list[str]:
+    """Validate all .yml/.yaml files under *root* for syntax, duplicate keys, and tab indents."""
+    files = _discover_yaml_files(root)
+    if not files:
+        return []
+
+    try:
+        yaml_mod: Any = importlib.import_module("yaml")
+    except ModuleNotFoundError:
+        sys_py = Path("/usr/bin/python3")
+        if sys_py.is_file() and Path(sys.executable).resolve() != sys_py.resolve():
+            helper = (
+                "import json, sys; from pathlib import Path; "
+                f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); "
+                "import verify_governance as vg; "
+                "print(json.dumps(vg.check_yaml_syntax(Path(sys.argv[1]))))"
+            )
+            proc = subprocess.run(
+                [str(sys_py), "-c", helper, str(root)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                loaded = json.loads(proc.stdout)
+                if isinstance(loaded, list):
+                    return [str(item) for item in loaded]
+        return [
+            "PyYAML is not installed in the active Python environment; "
+            "cannot run full-repository YAML static syntax validation."
+        ]
+
+    return _check_yaml_files_with_pyyaml(root, files, yaml_mod)
+
+
 def main() -> int:
     args = sys.argv[1:]
     pr_only = "--pr-only" in args
@@ -852,6 +989,7 @@ def main() -> int:
     check_workflows = "--check-workflows" in args
     check_hook_sync = "--check-hook-sync" in args
     repo_hygiene = "--repo-hygiene" in args
+    check_yaml = "--check-yaml" in args
 
     all_errors: list[str] = []
     if check_workflows:
@@ -874,6 +1012,14 @@ def main() -> int:
             else Path.cwd()
         )
         all_errors.extend(check_trae_hook_guard_sync(sync_root))
+    if check_yaml:
+        yaml_idx = args.index("--check-yaml")
+        yaml_root = (
+            Path(args[yaml_idx + 1]).resolve()
+            if yaml_idx + 1 < len(args) and not args[yaml_idx + 1].startswith("--")
+            else Path.cwd()
+        )
+        all_errors.extend(check_yaml_syntax(yaml_root))
     if repo_hygiene:
         rh_idx = args.index("--repo-hygiene")
         rh_root = (
@@ -882,10 +1028,11 @@ def main() -> int:
             else Path.cwd()
         )
         all_errors.extend(check_license_and_trademark_hygiene(rh_root))
-    elif not check_workflows and not check_hook_sync and not pr_only:
+    elif not check_workflows and not check_hook_sync and not pr_only and not check_yaml:
         all_errors.extend(check_required_and_forbidden_files())
         all_errors.extend(check_profile_markers())
         all_errors.extend(check_actions_sha_pinning())
+        all_errors.extend(check_yaml_syntax(ROOT))
         all_errors.extend(check_brand_hygiene())
         all_errors.extend(check_license_and_trademark_hygiene())
         all_errors.extend(
