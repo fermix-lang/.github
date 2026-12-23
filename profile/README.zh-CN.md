@@ -2,6 +2,8 @@
 
 > **[English](https://github.com/fermix-lang/.github/blob/main/profile/README.md)** | **简体中文**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25446058.svg)](https://doi.org/10.5281/zenodo.25446058) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--2312--6913-A6CE39?style=flat-square&logo=orcid&logoColor=white)](https://orcid.org/0009-0008-2312-6913)
+
 **默认安全子集零 UB（Safe-subset zero-UB by default）、面向人类与 AI 协同设计的系统编程语言——以真实系统基建轮子反向锤炼编译器。**
 
 **Fermix** 让你无需垃圾回收、也无需 `'a` 生命周期标注，就能编写操作系统内核、嵌入式固件、CLI 工具以及可供 C/Rust 调用的库；它通过零 Rust 自举编译器输出可读的 ISO C23/C99/C89 代码。第一次接触 Fermix？**[新手从这里开始 / Start Here → fermix-lang/fermix](https://github.com/fermix-lang/fermix)**。
@@ -108,6 +110,7 @@ Fermix 全仓采用 **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0** 双协议
 
 - **开源赞助**：[Ko-fi（USD / PayPal）](https://ko-fi.com/androidpeople) · [爱发电（Afdian / CNY）](https://ifdian.net/a/androidpeople)
 - **科研合作、系统轮子共建与技术交流**：[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
+- **研究归档与维护者 ORCID**：[aiXiv 形式化验证研究归档仓](https://github.com/androidpoeple-research-bot/aixiv-research) · [ORCID 0009-0008-2312-6913](https://orcid.org/0009-0008-2312-6913)
 
 **组织政策与审计溯源**：[商标与品牌规范](https://github.com/fermix-lang/.github/blob/main/TRADEMARK.md) · [安全策略](https://github.com/fermix-lang/.github/blob/main/SECURITY.md) · [行为准则](https://github.com/fermix-lang/.github/blob/main/CODE_OF_CONDUCT.md) · [文档酒馆治理 SSOT](https://github.com/fermix-lang/.github/blob/main/governance/doc-tavern/README.md)
 
