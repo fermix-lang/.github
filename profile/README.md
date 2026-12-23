@@ -2,6 +2,8 @@
 
 > **English** | **[简体中文](https://github.com/fermix-lang/.github/blob/main/profile/README.zh-CN.md)**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25446058.svg)](https://doi.org/10.5281/zenodo.25446058) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--2312--6913-A6CE39?style=flat-square&logo=orcid&logoColor=white)](https://orcid.org/0009-0008-2312-6913)
+
 **A systems programming language with safe-subset zero-UB by default, built for both humans and AI — forged by real-world infrastructure wheels.**
 
 **Fermix** lets you build kernels, embedded firmware, CLI tools, and C/Rust-callable libraries without a garbage collector and without `'a` lifetime annotations. It compiles to readable ISO C23/C99/C89 through a zero-Rust self-hosted compiler. New to Fermix? **[Start Here / 新手从这里开始 → fermix-lang/fermix](https://github.com/fermix-lang/fermix)**.
@@ -108,6 +110,7 @@ Fermix is dual-licensed under **Apache-2.0 WITH LLVM-exception OR MulanPSL-2.0**
 
 - **Sponsor**: [Ko-fi (USD / PayPal)](https://ko-fi.com/androidpeople) · [Afdian / 爱发电 (CNY)](https://ifdian.net/a/androidpeople)
 - **Research, Ecosystem Wheels & Technical Collaboration**: [sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
+- **Research Archive & Maintainer ORCID**: [aiXiv Formal Verification Lab](https://github.com/androidpoeple-research-bot/aixiv-research) · [ORCID 0009-0008-2312-6913](https://orcid.org/0009-0008-2312-6913)
 
 **Organization policies & audit trail**: [Trademark Policy](https://github.com/fermix-lang/.github/blob/main/TRADEMARK.md) · [Security Policy](https://github.com/fermix-lang/.github/blob/main/SECURITY.md) · [Code of Conduct](https://github.com/fermix-lang/.github/blob/main/CODE_OF_CONDUCT.md) · [Doc Tavern Governance SSOT](https://github.com/fermix-lang/.github/blob/main/governance/doc-tavern/README.md)
 
