@@ -2,10 +2,8 @@ name: Sync Cross-Repo SHA Pins
 
 on:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '0 19 * * *'
   workflow_dispatch:
-  repository_dispatch:
-    types: [pin-sync]
 
 permissions:
   contents: read
