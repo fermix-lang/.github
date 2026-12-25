@@ -39,13 +39,16 @@ on:
         required: false
     outputs:
       action:
-        description: Planned Domino v2.5 batch action (build-batch or fallback-single-head)
+        description: Planned Domino v3 batch action (build-batch or fallback-single-head)
         value: ${{ jobs.leaf_batch.outputs.action }}
+      reason:
+        description: Planned Domino v3 batch reason (e.g. orthogonal-leaf-batch, root-dep-chain-batch, explicit-dep-batch, root-in-flight)
+        value: ${{ jobs.leaf_batch.outputs.reason }}
       branch_name:
         description: Ephemeral integration branch name created when built
         value: ${{ jobs.leaf_batch.outputs.branch_name }}
       selected_prs:
-        description: Comma-separated PR numbers selected in the orthogonal batch
+        description: Comma-separated PR numbers selected in the orthogonal or dependency-chain batch
         value: ${{ jobs.leaf_batch.outputs.selected_prs }}
 
 permissions:
@@ -65,6 +68,7 @@ jobs:
       actions: write
     outputs:
       action: ${{ steps.plan.outputs.action }}
+      reason: ${{ steps.plan.outputs.reason }}
       branch_name: ${{ steps.build.outputs.branch_name }}
       selected_prs: ${{ steps.plan.outputs.selected_prs }}
     steps:
@@ -75,7 +79,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Checkout Domino v2.5 batching scripts
+      - name: Checkout Domino v3 batching scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: fermix-lang/.github
@@ -86,7 +90,7 @@ jobs:
             scripts/pr_refresh_policy.py
           persist-credentials: false
 
-      - name: Validate orthogonal Leaf/Docs batch
+      - name: Validate orthogonal Leaf/Docs or dependency-chain batch
         id: plan
         env:
           GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
@@ -99,14 +103,30 @@ jobs:
           set -euo pipefail
           if [ -n "$CANDIDATES_JSON" ]; then
             candidates="$CANDIDATES_JSON"
+            open_blockers_json="{}"
           else
             candidates=$(python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
               --fetch-open-prs \
               --repo "$REPO" \
               --base-branch "$BASE_BRANCH")
+            open_blockers_json=$(printf '%s' "$candidates" | python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+              --resolve-blockers \
+              --repo "$REPO")
           fi
 
-          plan_json=$(printf '%s' "$candidates" | python3 .fermix-control-plane/scripts/domino_leaf_batch.py \
+          plan_payload=$(CANDIDATES_JSON="$candidates" OPEN_BLOCKERS_JSON="$open_blockers_json" python3 -c '
+          import json, os
+          raw = json.loads(os.environ.get("CANDIDATES_JSON") or "[]")
+          resolved = json.loads(os.environ.get("OPEN_BLOCKERS_JSON") or "{}")
+          if isinstance(raw, dict):
+              payload = dict(raw)
+              payload.setdefault("open_blockers_by_pr", resolved)
+          else:
+              payload = {"prs": raw, "open_blockers_by_pr": resolved}
+          print(json.dumps(payload))
+          ')
+
+          plan_json=$(printf '%s' "$plan_payload" | python3 .fermix-control-plane/scripts/domino_leaf_batch.py \
             --plan \
             --ci-routes "$CI_ROUTES_PATH" \
             --max-batch-size "$MAX_BATCH_SIZE")
@@ -125,7 +145,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           {
-            echo "### Domino v2.5 Leaf Batch Plan"
+            echo "### Domino v3 Batch Plan"
             echo "- **Action:** \`${action}\`"
             echo "- **Reason:** \`${reason}\`"
             echo "- **Selected PRs:** \`${selected_csv:-none}\`"
