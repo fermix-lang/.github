@@ -264,6 +264,18 @@ class DominoSelection:
     lanes: dict[int, tuple[str, ...]]
 
 
+@dataclass(frozen=True)
+class DependencyDag:
+    """Rank-witnessed (`Quiver.StrictMono`) explicit dependency DAG over open PRs."""
+
+    ranks: dict[int, int]
+    unblock_counts: dict[int, int]
+    dependents: dict[int, tuple[int, ...]]
+    external_blocked: dict[int, tuple[int, ...]]
+    cycle_blocked: dict[int, tuple[int, ...]]
+    topo_order: tuple[int, ...]
+
+
 def _split_repo(repo: str) -> tuple[str, str]:
     """Split an `owner/name` repository slug and validate both components."""
     parts = [p.strip() for p in repo.strip().split("/")]
@@ -734,6 +746,119 @@ def select_cycle_members(
             members_map.setdefault(pr_num, cycle)
 
     return {k: members_map[k] for k in sorted(members_map)}
+
+
+def compute_dependency_dag(
+    pr_numbers: Sequence[int] | set[int],
+    open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
+) -> DependencyDag:
+    """Compute a strict-monotone (`Quiver.StrictMono`) dependency DAG over open PRs.
+
+    Every edge `u -> v` (meaning PR `v` depends on PR `u`) in the valid acyclic subgraph
+    satisfies `ranks[u] < ranks[v]`. Any PR in a cycle (or transitively downstream of a
+    cycle) is isolated in `cycle_blocked`; any PR blocked by an issue/PR outside
+    `pr_numbers` (or transitively downstream of one) is isolated in `external_blocked`.
+    """
+    known = sorted(
+        {n for n in pr_numbers if isinstance(n, int) and not isinstance(n, bool) and n > 0}
+    )
+    known_set = set(known)
+    raw_blockers = open_blockers_by_pr or {}
+
+    deps_map: dict[int, tuple[int, ...]] = {}
+    for pr_num in known:
+        raw_deps = raw_blockers.get(pr_num, ())
+        deps_map[pr_num] = tuple(
+            sorted(
+                {
+                    d
+                    for d in raw_deps
+                    if isinstance(d, int) and not isinstance(d, bool) and d > 0
+                }
+            )
+        )
+
+    cycles = detect_blocker_cycles(deps_map)
+    cycle_blocked: dict[int, tuple[int, ...]] = dict(select_cycle_members(cycles))
+
+    changed = True
+    while changed:
+        changed = False
+        for pr_num in known:
+            if pr_num in cycle_blocked:
+                continue
+            for dep in deps_map[pr_num]:
+                if dep in cycle_blocked:
+                    cycle_blocked[pr_num] = cycle_blocked[dep]
+                    changed = True
+                    break
+
+    external_blocked: dict[int, tuple[int, ...]] = {}
+    for pr_num in known:
+        if pr_num in cycle_blocked:
+            continue
+        ext = tuple(sorted(d for d in deps_map[pr_num] if d not in known_set))
+        if ext:
+            external_blocked[pr_num] = ext
+
+    changed = True
+    while changed:
+        changed = False
+        for pr_num in known:
+            if pr_num in cycle_blocked or pr_num in external_blocked:
+                continue
+            inherited: set[int] = set()
+            for dep in deps_map[pr_num]:
+                if dep in external_blocked:
+                    inherited.update(external_blocked[dep])
+            if inherited:
+                external_blocked[pr_num] = tuple(sorted(inherited))
+                changed = True
+
+    valid = [n for n in known if n not in cycle_blocked and n not in external_blocked]
+    valid_set = set(valid)
+
+    ranks: dict[int, int] = {}
+
+    def _rank(node: int) -> int:
+        if node in ranks:
+            return ranks[node]
+        deps = [d for d in deps_map[node] if d in valid_set]
+        r = 0 if not deps else 1 + max(_rank(d) for d in deps)
+        ranks[node] = r
+        return r
+
+    for pr_num in valid:
+        _rank(pr_num)
+
+    dep_lists: dict[int, list[int]] = {n: [] for n in valid}
+    for pr_num in valid:
+        for dep in deps_map[pr_num]:
+            if dep in valid_set:
+                dep_lists[dep].append(pr_num)
+    dependents = {n: tuple(sorted(dep_lists[n])) for n in valid}
+
+    unblock_counts: dict[int, int] = {}
+    for pr_num in valid:
+        visited: set[int] = set()
+        stack = list(dependents[pr_num])
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(dependents.get(cur, ()))
+        unblock_counts[pr_num] = len(visited)
+
+    topo_order = tuple(sorted(valid, key=lambda n: (ranks[n], n)))
+    return DependencyDag(
+        ranks=ranks,
+        unblock_counts=unblock_counts,
+        dependents=dependents,
+        external_blocked={k: external_blocked[k] for k in sorted(external_blocked)},
+        cycle_blocked={k: cycle_blocked[k] for k in sorted(cycle_blocked)},
+        topo_order=topo_order,
+    )
 
 
 def _extract_pr_labels(pr: Mapping[str, Any]) -> set[str]:
@@ -1240,10 +1365,19 @@ def select_domino_plan(
         for n in (behind_prs or ())
         if isinstance(n, int) and not isinstance(n, bool) and n > 0
     }
+    all_open_nums = [
+        int(pr["number"])
+        for pr in prs
+        if isinstance(pr.get("number"), int)
+        and not isinstance(pr.get("number"), bool)
+        and int(pr["number"]) > 0
+    ]
+    dag = compute_dependency_dag(all_open_nums, blockers_map)
+
     tiers_map: dict[int, str] = {}
     lanes_map: dict[int, tuple[str, ...]] = {}
     files_map: dict[int, frozenset[str]] = {}
-    behind_candidates: list[tuple[int, bool, int]] = []
+    behind_candidates: list[tuple[int, int, bool, int]] = []
 
     for pr in prs:
         raw_num = pr.get("number")
@@ -1298,7 +1432,10 @@ def select_domino_plan(
             continue
 
         auto_merge = bool(pr.get("auto_merge") or pr.get("autoMergeRequest"))
-        behind_candidates.append((TIER_PRIORITY.get(tier, 2), not auto_merge, raw_num))
+        unblock_score = dag.unblock_counts.get(raw_num, 0)
+        behind_candidates.append(
+            (TIER_PRIORITY.get(tier, 2), -unblock_score, not auto_merge, raw_num)
+        )
 
     if not behind_candidates:
         return DominoSelection(
@@ -1313,7 +1450,7 @@ def select_domino_plan(
     if root_aging_threshold > 0 and consecutive_fast_merges >= root_aging_threshold:
         root_candidates = [
             pr_num
-            for _, _, pr_num in behind_candidates
+            for _, _, _, pr_num in behind_candidates
             if tiers_map.get(pr_num, "root") == "root"
         ]
         if root_candidates:
@@ -1326,12 +1463,12 @@ def select_domino_plan(
 
     use_leaf_batch = leaf_batch_mode or (max_leaf_batch is not None and max_leaf_batch > 1)
     if not use_leaf_batch:
-        selected = tuple(pr_num for _, _, pr_num in behind_candidates[:max_domino_refreshes])
+        selected = tuple(pr_num for _, _, _, pr_num in behind_candidates[:max_domino_refreshes])
         top_tier = tiers_map.get(selected[0], "root")
         reason = f"{top_tier}-single" if len(selected) == 1 else "domino-batch"
         return DominoSelection(selected=selected, reason=reason, tiers=tiers_map, lanes=lanes_map)
 
-    top_pr = behind_candidates[0][2]
+    top_pr = behind_candidates[0][3]
     top_tier = tiers_map.get(top_pr, "root")
     if top_tier == "root":
         return DominoSelection(
@@ -1346,7 +1483,7 @@ def select_domino_plan(
     used_files: set[str] = set()
     used_lanes: set[str] = set()
 
-    for _, _, pr_num in behind_candidates:
+    for _, _, _, pr_num in behind_candidates:
         tier = tiers_map.get(pr_num, "root")
         if tier == "root":
             continue

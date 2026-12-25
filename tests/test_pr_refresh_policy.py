@@ -1084,3 +1084,63 @@ class DominoV2RootAgingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DependencyDagAndUnblockPriorityTests(unittest.TestCase):
+    def test_compute_dependency_dag_strict_mono_ranks_and_unblock_counts(self) -> None:
+        dag = refresh.compute_dependency_dag(
+            [90, 101, 102, 103, 104],
+            {102: [101], 103: [102]},
+        )
+        self.assertEqual(dag.ranks, {90: 0, 101: 0, 102: 1, 103: 2, 104: 0})
+        self.assertEqual(dag.unblock_counts, {90: 0, 101: 2, 102: 1, 103: 0, 104: 0})
+        self.assertEqual(dag.topo_order, (90, 101, 104, 102, 103))
+        self.assertEqual(dag.cycle_blocked, {})
+        self.assertEqual(dag.external_blocked, {})
+
+    def test_select_domino_plan_prioritizes_pr_unblocking_more_dependents_over_smaller_number(
+        self,
+    ) -> None:
+        routes = {
+            "always_full_paths": ["compiler/**"],
+            "docs_only_patterns": ["docs/**"],
+            "lanes": {
+                "tools": {"tier": "leaf", "patterns": ["tools/**"]},
+                "bench": {"tier": "leaf", "patterns": ["bench/**"]},
+            },
+        }
+        prs = [
+            {
+                "number": 90,
+                "mergeStateStatus": "BEHIND",
+                "mergeable": "MERGEABLE",
+                "changed_files": ["bench/a.py"],
+            },
+            {
+                "number": 101,
+                "mergeStateStatus": "BEHIND",
+                "mergeable": "MERGEABLE",
+                "changed_files": ["tools/a.py"],
+            },
+            {
+                "number": 102,
+                "mergeStateStatus": "BEHIND",
+                "mergeable": "MERGEABLE",
+                "changed_files": ["tools/b.py"],
+            },
+            {
+                "number": 103,
+                "mergeStateStatus": "BEHIND",
+                "mergeable": "MERGEABLE",
+                "changed_files": ["tools/c.py"],
+            },
+        ]
+        sel = refresh.select_domino_plan(
+            prs,
+            open_blockers_by_pr={102: [101], 103: [102]},
+            max_domino_refreshes=1,
+            ci_routes=routes,
+        )
+        # #101 unblocks 2 downstream PRs (#102, #103), beating smaller-numbered #90 (0 dependents).
+        self.assertEqual(sel.selected, (101,))
+        self.assertEqual(sel.reason, "leaf-single")
