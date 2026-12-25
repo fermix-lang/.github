@@ -480,3 +480,206 @@ class TestWorkflowGovernanceAndCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestExplicitDependencyDominoes(unittest.TestCase):
+    def test_four_pr_stacked_chain_piggybacks_orthogonal_pr_in_strict_order(self) -> None:
+        routes = _sample_routes()
+        candidates = [
+            _make_pr(104, ["editor/mod_b.py"]),
+            _make_pr(103, ["tools/mod_a_test.py"], open_blockers=[102]),
+            _make_pr(102, ["tools/mod_a.py"], open_blockers=[101]),
+            _make_pr(101, ["tools/mod_a.py"]),
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes, max_batch_size=4)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.reason, "dependency-chain-batch")
+        self.assertEqual(plan.selected, (101, 102, 103, 104))
+        self.assertEqual(plan.dependency_ranks, {101: 0, 102: 1, 103: 2, 104: 0})
+        self.assertEqual(plan.chains, ((101, 102, 103),))
+        self.assertEqual(plan.rejected, {})
+
+    def test_chain_unblocking_more_dependents_prioritized_ahead_of_smaller_pr_number(self) -> None:
+        routes = _sample_routes()
+        candidates = [
+            _make_pr(90, ["bench/unrelated.py"]),
+            _make_pr(101, ["tools/mod_a.py"]),
+            _make_pr(102, ["tools/mod_a.py"], open_blockers=[101]),
+            _make_pr(103, ["tools/mod_a_test.py"], open_blockers=[102]),
+            _make_pr(104, ["editor/mod_b.py"]),
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes, max_batch_size=4)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.selected, (101, 102, 103, 90))
+        self.assertEqual(plan.rejected[104], "batch-size-limit")
+
+    def test_rule1_no_skipping_missing_upstream_and_prefix_closed_truncation(self) -> None:
+        routes = _sample_routes()
+        # Missing upstream #101 -> #102 and #103 both rejected (never skip #101).
+        missing_root = batch.validate_orthogonal_leaf_batch(
+            [
+                _make_pr(102, ["tools/mod_a.py"], open_blockers=[101]),
+                _make_pr(103, ["tools/mod_a_test.py"], open_blockers=[102]),
+                _make_pr(104, ["editor/mod_b.py"]),
+            ],
+            routes,
+        )
+        self.assertEqual(missing_root.action, "fallback-single-head")
+        self.assertEqual(missing_root.rejected[102], "open-blockers")
+        self.assertEqual(missing_root.rejected[103], "open-blockers")
+
+        # Oversized chain truncated strictly as a rank-monotone prefix.
+        oversized = batch.validate_orthogonal_leaf_batch(
+            [
+                _make_pr(101, ["tools/a.py"]),
+                _make_pr(102, ["tools/a.py"], open_blockers=[101]),
+                _make_pr(103, ["tools/a.py"], open_blockers=[102]),
+                _make_pr(104, ["tools/a.py"], open_blockers=[103]),
+            ],
+            routes,
+            max_batch_size=3,
+        )
+        self.assertEqual(oversized.action, "build-batch")
+        self.assertEqual(oversized.selected, (101, 102, 103))
+        self.assertEqual(oversized.rejected[104], "batch-size-limit")
+
+    def test_rule2_root_member_elevates_entire_chain_and_isolates_from_unrelated_pr(self) -> None:
+        routes = _sample_routes()
+        # Middle PR #102 touches root (`compiler/`), elevating the whole chain to root.
+        candidates = [
+            _make_pr(101, ["tools/mod_a.py"]),
+            _make_pr(102, ["compiler/core.rs"], open_blockers=[101]),
+            _make_pr(103, ["tools/mod_a_test.py"], open_blockers=[102]),
+            _make_pr(104, ["editor/mod_b.py"]),
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes, max_batch_size=4)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.reason, "dependency-chain-root-isolated")
+        self.assertEqual(plan.selected, (101, 102, 103))
+        self.assertEqual(plan.chains, ((101, 102, 103),))
+        self.assertEqual(plan.rejected[104], "root-chain-isolated")
+
+    def test_rule3_upstream_failure_draft_or_conflict_cascades_downstream(self) -> None:
+        routes = _sample_routes()
+        for label, bad_head in [
+            ("draft-pr", _make_pr(101, ["tools/a.py"], is_draft=True)),
+            ("conflicting-pr", _make_pr(101, ["tools/a.py"], mergeable="CONFLICTING")),
+            (
+                "failing-checks",
+                _make_pr(
+                    101,
+                    ["tools/a.py"],
+                    status_rollup=[{"status": "COMPLETED", "conclusion": "FAILURE"}],
+                ),
+            ),
+        ]:
+            plan = batch.validate_orthogonal_leaf_batch(
+                [
+                    bad_head,
+                    _make_pr(102, ["tools/a.py"], open_blockers=[101]),
+                    _make_pr(103, ["tools/a_test.py"], open_blockers=[102]),
+                ],
+                routes,
+            )
+            self.assertEqual(plan.action, "fallback-single-head", label)
+            self.assertEqual(plan.rejected[101], label)
+            self.assertEqual(plan.rejected[102], "upstream-ineligible:pr-101")
+            self.assertEqual(plan.rejected[103], "upstream-ineligible:pr-101")
+
+        # Cycle rejects cycle members and downstream dependents.
+        cyclic = batch.validate_orthogonal_leaf_batch(
+            [
+                _make_pr(201, ["tools/a.py"], open_blockers=[202]),
+                _make_pr(202, ["tools/b.py"], open_blockers=[201]),
+                _make_pr(203, ["tools/c.py"], open_blockers=[202]),
+            ],
+            routes,
+        )
+        self.assertEqual(cyclic.action, "fallback-single-head")
+        self.assertEqual(cyclic.rejected[201], "blocker-cycle")
+        self.assertEqual(cyclic.rejected[202], "blocker-cycle")
+        self.assertEqual(cyclic.rejected[203], "blocker-cycle")
+
+    def test_build_integration_branch_merges_stacked_chain_and_orthogonal_pr_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="domino_chain_git_") as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            base_sha = _init_git_repo(repo)
+            sha_101 = _commit_on_branch(repo, "pr-101", base_sha, "tools/a.txt", "step-101\n")
+            sha_102 = _commit_on_branch(
+                repo, "pr-102", sha_101, "tools/a.txt", "step-101\nstep-102\n"
+            )
+            sha_103 = _commit_on_branch(repo, "pr-103", sha_102, "tools/a_test.txt", "test-103\n")
+            sha_104 = _commit_on_branch(repo, "pr-104", base_sha, "editor/b.txt", "mod-b-104\n")
+
+            res = batch.build_integration_branch(
+                base_ref=base_sha,
+                pr_heads=[(101, sha_101), (102, sha_102), (103, sha_103), (104, sha_104)],
+                branch_name="domino/leaf-batch-chain",
+                repo_dir=repo,
+            )
+            self.assertEqual(res.status, "built")
+            self.assertEqual(res.merged_prs, (101, 102, 103, 104))
+            self.assertIsNone(res.conflicting_pr)
+
+            show_a = subprocess.run(
+                ["git", "show", f"{res.head_sha}:tools/a.txt"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            show_test = subprocess.run(
+                ["git", "show", f"{res.head_sha}:tools/a_test.txt"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            show_b = subprocess.run(
+                ["git", "show", f"{res.head_sha}:editor/b.txt"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            self.assertEqual(show_a, "step-101\nstep-102\n")
+            self.assertEqual(show_test, "test-103\n")
+            self.assertEqual(show_b, "mod-b-104\n")
+
+    def test_cli_open_blockers_json_and_workflow_wiring(self) -> None:
+        routes = _sample_routes()
+        payload = {
+            "ci_routes": routes,
+            "prs": [
+                _make_pr(101, ["tools/a.py"]),
+                _make_pr(102, ["tools/a.py"]),
+                _make_pr(103, ["tools/a_test.py"]),
+                _make_pr(104, ["editor/b.py"]),
+            ],
+        }
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "domino_leaf_batch.py"),
+                "--plan",
+                "--open-blockers-json",
+                json.dumps({"102": [101], "103": [102]}),
+            ],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["action"], "build-batch")
+        self.assertEqual(out["reason"], "dependency-chain-batch")
+        self.assertEqual(out["selected"], [101, 102, 103, 104])
+        self.assertEqual(out["dependency_ranks"], {"101": 0, "102": 1, "103": 2, "104": 0})
+        self.assertEqual(out["chains"], [[101, 102, 103]])
+
+        wf_text = (ROOT / ".github" / "workflows" / "_reusable-domino-leaf-batch.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--resolve-blockers", wf_text)
+        self.assertIn("--open-blockers-json", wf_text)

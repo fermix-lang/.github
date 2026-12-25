@@ -97,6 +97,7 @@ jobs:
           CANDIDATES_JSON: ${{ inputs.candidates_json }}
         run: |
           set -euo pipefail
+          open_blockers_json=""
           if [ -n "$CANDIDATES_JSON" ]; then
             candidates="$CANDIDATES_JSON"
           else
@@ -104,12 +105,16 @@ jobs:
               --fetch-open-prs \
               --repo "$REPO" \
               --base-branch "$BASE_BRANCH")
+            open_blockers_json=$(printf '%s' "$candidates" | python3 .fermix-control-plane/scripts/pr_refresh_policy.py \
+              --resolve-blockers \
+              --repo "$REPO")
           fi
 
           plan_json=$(printf '%s' "$candidates" | python3 .fermix-control-plane/scripts/domino_leaf_batch.py \
             --plan \
             --ci-routes "$CI_ROUTES_PATH" \
-            --max-batch-size "$MAX_BATCH_SIZE")
+            --max-batch-size "$MAX_BATCH_SIZE" \
+            --open-blockers-json "$open_blockers_json")
 
           action=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["action"])')
           reason=$(printf '%s' "$plan_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["reason"])')
