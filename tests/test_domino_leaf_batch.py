@@ -478,5 +478,210 @@ class TestWorkflowGovernanceAndCli(unittest.TestCase):
         self.assertTrue(eval_data["delete_branch"])
 
 
+class TestDominoV3OrderIdealBatch(unittest.TestCase):
+    def test_pure_chain_same_file_and_lane_accepted_in_topological_order(self) -> None:
+        routes = _sample_routes()
+        # Provided intentionally out of topological order to verify sorting by (depth, pr_number).
+        candidates = [
+            _make_pr(103, ["tools/shared.py"], open_blockers=[102]),
+            _make_pr(101, ["tools/shared.py"]),
+            _make_pr(102, ["tools/shared.py"], open_blockers=[101]),
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.reason, "order-ideal-leaf-batch")
+        self.assertEqual(plan.selected, (101, 102, 103))
+        self.assertEqual(plan.depths, {101: 0, 102: 1, 103: 2})
+        self.assertEqual(plan.effective_tiers, {101: "leaf", 102: "leaf", 103: "leaf"})
+        self.assertEqual(plan.rejected, {})
+
+    def test_parallel_orthogonal_chains_packed_together_topologically(self) -> None:
+        routes = _sample_routes()
+        candidates = [
+            _make_pr(101, ["tools/a.py"]),
+            _make_pr(102, ["tools/a.py"], open_blockers=[101]),
+            _make_pr(201, ["editor/b.py"]),
+            _make_pr(202, ["editor/b.py"], open_blockers=[201]),
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes, max_batch_size=4)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.reason, "order-ideal-leaf-batch")
+        # Both depth-0 roots precede both depth-1 dependents.
+        self.assertEqual(plan.selected, (101, 201, 102, 202))
+        self.assertEqual(plan.rejected, {})
+
+    def test_overlapping_chains_reject_second_chain(self) -> None:
+        routes = _sample_routes()
+        # Same file overlap between chain 101->102 and chain 201->202.
+        same_file = [
+            _make_pr(101, ["tools/shared.py"]),
+            _make_pr(102, ["tools/shared.py"], open_blockers=[101]),
+            _make_pr(201, ["tools/shared.py"]),
+            _make_pr(202, ["tools/shared.py"], open_blockers=[201]),
+        ]
+        plan_file = batch.validate_orthogonal_leaf_batch(same_file, routes)
+        self.assertEqual(plan_file.action, "build-batch")
+        self.assertEqual(plan_file.selected, (101, 102))
+        self.assertEqual(plan_file.rejected[201], "overlapping-files")
+        self.assertEqual(plan_file.rejected[202], "overlapping-files")
+
+        # Same lane overlap (different files) between chain 101->102 and chain 201->202.
+        same_lane = [
+            _make_pr(101, ["tools/a.py"]),
+            _make_pr(102, ["tools/a.py"], open_blockers=[101]),
+            _make_pr(201, ["tools/b.py"]),
+            _make_pr(202, ["tools/b.py"], open_blockers=[201]),
+        ]
+        plan_lane = batch.validate_orthogonal_leaf_batch(same_lane, routes)
+        self.assertEqual(plan_lane.action, "build-batch")
+        self.assertEqual(plan_lane.selected, (101, 102))
+        self.assertEqual(plan_lane.rejected[201], "overlapping-lanes")
+        self.assertEqual(plan_lane.rejected[202], "overlapping-lanes")
+
+    def test_effective_tier_propagation_and_root_chain_exclusivity(self) -> None:
+        routes = _sample_routes()
+        candidates = [
+            _make_pr(101, ["compiler/parser.rs"]),  # root
+            _make_pr(102, ["docs/parser.md"], open_blockers=[101]),  # docs_only -> effective root
+            _make_pr(201, ["tools/helper.py"]),  # single orthogonal leaf
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.reason, "root-dep-chain-batch")
+        self.assertEqual(plan.selected, (101, 102))
+        self.assertEqual(plan.tiers[102], "docs_only")
+        self.assertEqual(plan.effective_tiers[102], "root")
+        self.assertEqual(plan.rejected[201], "root-chain-exclusive")
+
+        # Blocked when root_in_flight=True.
+        blocked_plan = batch.validate_orthogonal_leaf_batch(
+            candidates,
+            routes,
+            root_in_flight=True,
+        )
+        self.assertEqual(blocked_plan.action, "fallback-single-head")
+        self.assertEqual(blocked_plan.reason, "root-in-flight")
+        self.assertEqual(blocked_plan.rejected[101], "root-in-flight")
+        self.assertEqual(blocked_plan.rejected[102], "root-in-flight")
+
+        # CLI --root-in-flight propagates properly.
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "domino_leaf_batch.py"),
+                "--plan",
+                "--root-in-flight",
+            ],
+            input=json.dumps({"prs": candidates, "ci_routes": routes}),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        cli_data = json.loads(proc.stdout)
+        self.assertEqual(cli_data["action"], "fallback-single-head")
+        self.assertEqual(cli_data["reason"], "root-in-flight")
+
+    def test_external_blocker_cycle_and_upstream_unhealthy_propagation(self) -> None:
+        routes = _sample_routes()
+        candidates = [
+            # External issue blocker
+            _make_pr(10, ["tools/ext.py"], open_blockers=[999]),
+            # Cycle 101 <-> 102 and downstream 103
+            _make_pr(101, ["editor/c1.py"], open_blockers=[102]),
+            _make_pr(102, ["editor/c2.py"], open_blockers=[101]),
+            _make_pr(103, ["editor/c3.py"], open_blockers=[102]),
+            # Unhealthy upstream draft 201 -> 202 -> 203
+            _make_pr(201, ["examples/u1.fx"], is_draft=True),
+            _make_pr(202, ["examples/u2.fx"], open_blockers=[201]),
+            _make_pr(203, ["examples/u3.fx"], open_blockers=[202]),
+            # Healthy orthogonal pair so we verify the batch still works cleanly
+            _make_pr(301, ["bench/ok1.py"]),
+            _make_pr(302, ["docs/ok2.md"]),
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.selected, (302, 301))
+        self.assertEqual(plan.rejected[10], "open-blockers")
+        self.assertEqual(plan.rejected[101], "blocker-cycle")
+        self.assertEqual(plan.rejected[102], "blocker-cycle")
+        self.assertEqual(plan.rejected[103], "blocker-cycle")
+        self.assertEqual(plan.rejected[201], "draft-pr")
+        self.assertEqual(plan.rejected[202], "upstream-unhealthy")
+        self.assertEqual(plan.rejected[203], "upstream-unhealthy")
+
+    def test_max_batch_size_trims_to_valid_order_ideal_prefix(self) -> None:
+        routes = _sample_routes()
+        candidates = [
+            _make_pr(101, ["tools/chain.py"]),
+            _make_pr(102, ["tools/chain.py"], open_blockers=[101]),
+            _make_pr(103, ["tools/chain.py"], open_blockers=[102]),
+            _make_pr(104, ["tools/chain.py"], open_blockers=[103]),
+        ]
+        plan = batch.validate_orthogonal_leaf_batch(candidates, routes, max_batch_size=2)
+        self.assertEqual(plan.action, "build-batch")
+        self.assertEqual(plan.selected, (101, 102))
+        self.assertEqual(plan.rejected[103], "batch-size-limit")
+        self.assertEqual(plan.rejected[104], "batch-size-limit")
+
+    def test_git_stacked_chain_merge_toctou_and_outcome(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = Path(tmp)
+            base_sha = _init_git_repo(repo_dir)
+            # Stacked chain: PR 101 builds on base_sha; PR 102 stacks on 101 (same file).
+            sha_101 = _commit_on_branch(
+                repo_dir, "pr-101", base_sha, "tools/a.txt", "line-1\nline-2\n"
+            )
+            sha_102 = _commit_on_branch(
+                repo_dir, "pr-102", sha_101, "tools/a.txt", "line-1\nline-2\nline-3\n"
+            )
+
+            branch_name = batch.make_integration_branch_name(base_sha)
+            result = batch.build_integration_branch(
+                base_sha,
+                [(101, sha_101), (102, sha_102)],
+                branch_name,
+                repo_dir,
+            )
+            self.assertEqual(result.status, "built")
+            self.assertEqual(result.merged_prs, (101, 102))
+            self.assertIsNone(result.conflicting_pr)
+
+            content = subprocess.run(
+                ["git", "show", f"{branch_name}:tools/a.txt"],
+                cwd=repo_dir,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            self.assertEqual(content, "line-1\nline-2\nline-3\n")
+
+            # TOCTOU catches mid-chain head mutation on PR 102.
+            drift = batch.verify_planned_pr_heads(
+                {101: sha_101, 102: sha_102},
+                {101: sha_101, 102: "c" * 40},
+            )
+            self.assertEqual(len(drift), 1)
+            self.assertIn("head-drift:pr-102", drift[0])
+
+            # Success preserves topological ordering.
+            ok_outcome = batch.evaluate_batch_outcome(
+                "success",
+                [101, 102],
+                branch_name=branch_name,
+            )
+            self.assertEqual(ok_outcome.action, "land-batch")
+            self.assertEqual(ok_outcome.ordered_prs, (101, 102))
+
+            # Failure falls back to single-head without bisection.
+            fail_outcome = batch.evaluate_batch_outcome(
+                "failure",
+                [101, 102],
+                branch_name=branch_name,
+            )
+            self.assertEqual(fail_outcome.action, "fallback-single-head")
+            self.assertEqual(fail_outcome.ordered_prs, ())
+            self.assertTrue(fail_outcome.delete_branch)
+
+
 if __name__ == "__main__":
     unittest.main()

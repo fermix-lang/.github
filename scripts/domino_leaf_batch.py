@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""Domino v2.5 Atomic Orthogonal Leaf Integration-Branch Batching engine.
+"""Domino v3 Order-Ideal (Chain + Orthogonal Chain) Integration-Branch Batching engine.
 
 Standalone, zero-dependency policy and git-worktree builder that:
-1. Validates that candidate PRs are strictly orthogonal `docs_only` or `leaf`
-   PRs with pairwise disjoint files (F_i ∩ F_j = ∅) and pairwise disjoint
-   non-`always` CI lanes (L_i ∩ L_j = ∅), failing closed to
-   `action="fallback-single-head"` whenever fewer than `min_batch_size` (2)
-   PRs qualify.
-2. Builds an ephemeral integration branch (`domino/leaf-batch-<short_sha>`) in
-   an isolated temporary worktree by cleanly merging each selected PR head.
-   On any merge conflict, it aborts cleanly, deletes the ephemeral branch, and
-   returns `status="conflict-fallback-single-head"` identifying the conflicting
-   PR without mutating the caller's checkout or index.
-3. Evaluates the batch CI conclusion: `success` emits `action="land-batch"`
+1. Analyzes the candidate PR dependency DAG via Kahn's algorithm, splitting
+   blockers into internal (in-candidate) vs. external (fail-closed rejected).
+   Propagates `upstream-unhealthy` transitively to enforce Order-Ideal closure
+   and computes monotonic fail-closed `effective_tier` across ancestors.
+2. Groups healthy candidates into dependency units (single PRs or weakly
+   connected chains/Order Ideals). Within a unit, overlapping files and lanes
+   are allowed and ordered strictly topologically by `(depth, pr_number)`.
+   Between `docs_only`/`leaf` units, strict pairwise file disjointness
+   (F_i ∩ F_j = ∅) and non-`always` CI lane disjointness (L_i ∩ L_j = ∅) are
+   enforced. Multi-PR `root` chains may run alone when `allow_root_chains=True`
+   and `root_in_flight=False`.
+3. Builds an ephemeral integration branch (`domino/leaf-batch-<short_sha>`) in
+   an isolated temporary worktree by cleanly merging each selected PR head in
+   exact topological order. On any merge conflict, it aborts cleanly, deletes
+   the ephemeral branch, and returns `status="conflict-fallback-single-head"`
+   identifying the conflicting PR without mutating the caller's checkout.
+4. Evaluates the batch CI conclusion: `success` emits `action="land-batch"`
    with an ordered landing plan and cleanup instruction; any non-success
    conclusion immediately emits `action="fallback-single-head"` (no bisect).
 
@@ -22,13 +28,14 @@ Reuses canonical types and helpers from `scripts/pr_refresh_policy.py`.
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +86,20 @@ class BatchPlan:
     lanes: dict[int, tuple[str, ...]]
     rejected: dict[int, str]
     domino_selection: DominoSelection
+    depths: dict[int, int] = field(default_factory=dict)
+    effective_tiers: dict[int, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _CandidateDagAnalysis:
+    internal_blockers: dict[int, tuple[int, ...]]
+    external_blockers: dict[int, tuple[int, ...]]
+    dependents: dict[int, tuple[int, ...]]
+    cycle_nodes: frozenset[int]
+    depths: dict[int, int]
+    critical_path_len: dict[int, int]
+    downstream_count: dict[int, int]
+    topo_order: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -239,6 +260,149 @@ def make_integration_branch_name(
     return branch
 
 
+def _analyze_candidate_dag(
+    candidate_numbers: Iterable[int],
+    blockers_by_pr: Mapping[int, Sequence[int] | set[int] | tuple[int, ...]],
+) -> _CandidateDagAnalysis:
+    """Run Kahn's topological analysis over candidate PRs.
+
+    Splits each PR's blockers into internal (within `candidate_numbers`) vs.
+    external (not in `candidate_numbers`). Self-loops, cycles, and any nodes
+    downstream of cycles are flagged in `cycle_nodes`.
+    """
+    nodes = sorted(set(candidate_numbers))
+    node_set = set(nodes)
+    internal_blockers: dict[int, tuple[int, ...]] = {}
+    external_blockers: dict[int, tuple[int, ...]] = {}
+    dependents_acc: dict[int, list[int]] = {n: [] for n in nodes}
+    in_degree: dict[int, int] = {}
+
+    for n in nodes:
+        raw_blockers = sorted(set(blockers_by_pr.get(n, ())))
+        int_b = tuple(b for b in raw_blockers if b in node_set)
+        ext_b = tuple(b for b in raw_blockers if b not in node_set)
+        internal_blockers[n] = int_b
+        external_blockers[n] = ext_b
+        in_degree[n] = len(int_b)
+        for b in int_b:
+            dependents_acc[b].append(n)
+
+    dependents: dict[int, tuple[int, ...]] = {n: tuple(sorted(dependents_acc[n])) for n in nodes}
+
+    heap: list[int] = [n for n in nodes if in_degree[n] == 0]
+    heapq.heapify(heap)
+    topo: list[int] = []
+    while heap:
+        u = heapq.heappop(heap)
+        topo.append(u)
+        for w in dependents[u]:
+            in_degree[w] -= 1
+            if in_degree[w] == 0:
+                heapq.heappush(heap, w)
+
+    topo_set = set(topo)
+    cycle_nodes = frozenset(n for n in nodes if n not in topo_set)
+
+    depths: dict[int, int] = {}
+    for n in topo:
+        if not internal_blockers[n]:
+            depths[n] = 0
+        else:
+            depths[n] = 1 + max(depths[b] for b in internal_blockers[n])
+
+    critical_path_len: dict[int, int] = {}
+    reachable: dict[int, set[int]] = {}
+    downstream_count: dict[int, int] = {}
+    for u in reversed(topo):
+        acyclic_deps = [w for w in dependents[u] if w in depths]
+        if not acyclic_deps:
+            critical_path_len[u] = 1
+            reachable[u] = set()
+            downstream_count[u] = 0
+        else:
+            critical_path_len[u] = 1 + max(critical_path_len[w] for w in acyclic_deps)
+            reach: set[int] = set()
+            for w in acyclic_deps:
+                reach.add(w)
+                reach.update(reachable[w])
+            reachable[u] = reach
+            downstream_count[u] = len(reach)
+
+    return _CandidateDagAnalysis(
+        internal_blockers=internal_blockers,
+        external_blockers=external_blockers,
+        dependents=dependents,
+        cycle_nodes=cycle_nodes,
+        depths=depths,
+        critical_path_len=critical_path_len,
+        downstream_count=downstream_count,
+        topo_order=tuple(topo),
+    )
+
+
+def _order_ideal_prefix(
+    members: Sequence[int],
+    internal_blockers: Mapping[int, tuple[int, ...]],
+    depths: Mapping[int, int],
+    limit: int,
+) -> tuple[list[int], list[int]]:
+    """Return `(included, excluded)` where `included` is a valid Order-Ideal prefix.
+
+    Guarantees `len(included) <= max(limit, 0)` and every included PR has all
+    its in-unit internal blockers already included (never skipping an ancestor).
+    """
+    member_set = set(members)
+    ordered = sorted(members, key=lambda n: (depths.get(n, 0), n))
+    included: list[int] = []
+    included_set: set[int] = set()
+    excluded: list[int] = []
+    for n in ordered:
+        if len(included) >= limit:
+            excluded.append(n)
+            continue
+        in_unit_blockers = [b for b in internal_blockers.get(n, ()) if b in member_set]
+        if all(b in included_set for b in in_unit_blockers):
+            included.append(n)
+            included_set.add(n)
+        else:
+            excluded.append(n)
+    return included, excluded
+
+
+def _weakly_connected_units(
+    healthy_nodes: Sequence[int],
+    internal_blockers: Mapping[int, tuple[int, ...]],
+    depths: Mapping[int, int],
+) -> list[tuple[int, ...]]:
+    """Group healthy nodes into weakly connected components sorted by `(depth, pr)`."""
+    healthy_set = set(healthy_nodes)
+    adj: dict[int, set[int]] = {n: set() for n in healthy_nodes}
+    for n in healthy_nodes:
+        for b in internal_blockers.get(n, ()):
+            if b in healthy_set:
+                adj[n].add(b)
+                adj[b].add(n)
+
+    visited: set[int] = set()
+    units: list[tuple[int, ...]] = []
+    for start in healthy_nodes:
+        if start in visited:
+            continue
+        stack = [start]
+        comp: list[int] = []
+        visited.add(start)
+        while stack:
+            curr = stack.pop()
+            comp.append(curr)
+            for nxt in adj[curr]:
+                if nxt not in visited:
+                    visited.add(nxt)
+                    stack.append(nxt)
+        comp.sort(key=lambda n: (depths.get(n, 0), n))
+        units.append(tuple(comp))
+    return units
+
+
 def validate_orthogonal_leaf_batch(
     candidates: Sequence[Mapping[str, Any]],
     ci_routes: Mapping[str, Any] | None,
@@ -247,25 +411,40 @@ def validate_orthogonal_leaf_batch(
     min_batch_size: int = DEFAULT_MIN_BATCH_SIZE,
     open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
     changed_files_by_pr: Mapping[int, Sequence[str] | set[str]] | None = None,
+    allow_root_chains: bool = True,
+    root_in_flight: bool = False,
 ) -> BatchPlan:
-    """Validate and greedily select an orthogonal batch of `docs_only`/`leaf` PRs.
+    """Validate and select a Domino v3 Order-Ideal (chain + orthogonal) batch.
 
     Fail-closed rules:
     - Requires valid `ci_routes` mapping and `max_batch_size >= min_batch_size >= 2`.
-    - Strictly rejects `root` PRs, drafts, cross-repo PRs, conflicting/`DIRTY` PRs,
-      PRs with open blockers, PRs with any blocking label, PRs with failing checks,
-      and PRs with missing/empty changed files.
-    - Enforces strict pairwise file disjointness (F_i ∩ F_j = ∅) AND non-`always`
-      CI lane disjointness (L_i ∩ L_j = ∅).
-    - If fewer than `min_batch_size` orthogonal PRs qualify, returns
+    - External blockers (not in `candidates`) are rejected with `"open-blockers"`.
+    - Self-loops, cycles, and downstream-of-cycle PRs are rejected with `"blocker-cycle"`.
+    - Unhealthy PRs (draft, cross-repo, conflicting/`DIRTY`, truncated metadata,
+      blocking label, failing checks, missing changed files, open external blockers,
+      blocker cycle) transitively reject all downstream dependents with
+      `"upstream-unhealthy"` (strict Order-Ideal closure).
+    - Computes monotonic fail-closed `effective_tier` across ancestors
+      (`docs_only` < `leaf` < `root`).
+    - Within a dependency unit (chain/Order Ideal), overlapping files and lanes are
+      permitted and members are sorted strictly topologically by `(depth, pr_number)`.
+    - Between `docs_only`/`leaf` units, enforces strict pairwise file disjointness
+      (F_i ∩ F_j = ∅) AND non-`always` CI lane disjointness (L_i ∩ L_j = ∅).
+    - Standalone single `root` PRs are rejected as `"ineligible-tier:root"`.
+      Multi-PR `root` chains (size >= `min_batch_size`) are allowed ONLY when
+      `allow_root_chains=True` and `root_in_flight=False`, and MUST run alone
+      with `reason="root-dep-chain-batch"`.
+    - If fewer than `min_batch_size` PRs qualify, returns
       `action="fallback-single-head"`.
     """
     tiers_map: dict[int, str] = {}
+    effective_tiers_map: dict[int, str] = {}
+    depths_map: dict[int, int] = {}
     lanes_map: dict[int, tuple[str, ...]] = {}
     rejected: dict[int, str] = {}
     heads_map: dict[int, str] = {}
     files_map: dict[int, frozenset[str]] = {}
-    eligible: list[tuple[int, bool, int]] = []
+    auto_merge_map: dict[int, bool] = {}
 
     def _fallback(reason: str) -> BatchPlan:
         sel = DominoSelection(selected=(), reason=reason, tiers=tiers_map, lanes=lanes_map)
@@ -278,6 +457,8 @@ def validate_orthogonal_leaf_batch(
             lanes=lanes_map,
             rejected=rejected,
             domino_selection=sel,
+            depths=depths_map,
+            effective_tiers=effective_tiers_map,
         )
 
     if ci_routes is None or not isinstance(ci_routes, Mapping):
@@ -287,21 +468,30 @@ def validate_orthogonal_leaf_batch(
     if max_batch_size < min_batch_size:
         return _fallback("max-batch-size-below-min")
 
-    seen_numbers: set[int] = set()
+    # Pass 1: Deduplicate candidates and extract blockers.
+    pr_by_num: dict[int, Mapping[str, Any]] = {}
+    blockers_by_pr: dict[int, tuple[int, ...]] = {}
     for pr in candidates:
         raw_num = pr.get("number")
         if isinstance(raw_num, bool) or not isinstance(raw_num, int) or raw_num <= 0:
             continue
-        if raw_num in seen_numbers:
+        if raw_num in pr_by_num:
             rejected[raw_num] = "duplicate-pr"
             continue
-        seen_numbers.add(raw_num)
+        pr_by_num[raw_num] = pr
+        blockers_by_pr[raw_num] = _extract_open_blockers(pr, raw_num, open_blockers_by_pr)
 
+    # Pass 2: Kahn DAG analysis over all unique candidates.
+    dag = _analyze_candidate_dag(pr_by_num.keys(), blockers_by_pr)
+    depths_map.update(dag.depths)
+
+    # Pass 3: Per-PR health checks & tier/lane classification.
+    for pr_num, pr in pr_by_num.items():
         if bool(pr.get("isDraft") or pr.get("is_draft")):
-            rejected[raw_num] = "draft-pr"
+            rejected[pr_num] = "draft-pr"
             continue
         if bool(pr.get("isCrossRepository") or pr.get("is_cross_repository")):
-            rejected[raw_num] = "cross-repo-pr"
+            rejected[pr_num] = "cross-repo-pr"
             continue
 
         mergeable = str(pr.get("mergeable") or "").strip().upper()
@@ -309,38 +499,42 @@ def validate_orthogonal_leaf_batch(
             str(pr.get("mergeStateStatus") or pr.get("merge_state_status") or "").strip().upper()
         )
         if mergeable == "CONFLICTING" or merge_state == "DIRTY":
-            rejected[raw_num] = "conflicting-pr"
+            rejected[pr_num] = "conflicting-pr"
             continue
 
         if _flag(pr, "labels_truncated"):
-            rejected[raw_num] = "truncated-labels"
+            rejected[pr_num] = "truncated-labels"
             continue
         if _flag(pr, "contexts_truncated"):
-            rejected[raw_num] = "truncated-contexts"
+            rejected[pr_num] = "truncated-contexts"
             continue
         if _flag(pr, "files_truncated"):
-            # Fail-closed: truncated files(first: 100) can never enter leaf batching.
-            tiers_map[raw_num] = "root"
-            lanes_map[raw_num] = ()
-            rejected[raw_num] = "ineligible-tier:root"
+            # Fail-closed: truncated files(first: 100) can never enter batching.
+            tiers_map[pr_num] = "root"
+            effective_tiers_map[pr_num] = "root"
+            lanes_map[pr_num] = ()
+            rejected[pr_num] = "ineligible-tier:root"
             continue
 
-        if _extract_open_blockers(pr, raw_num, open_blockers_by_pr):
-            rejected[raw_num] = "open-blockers"
+        if dag.external_blockers[pr_num]:
+            rejected[pr_num] = "open-blockers"
+            continue
+        if pr_num in dag.cycle_nodes:
+            rejected[pr_num] = "blocker-cycle"
             continue
 
         labels = _extract_labels(pr)
         if labels & ALL_BATCH_BLOCKING_LABELS:
-            rejected[raw_num] = "blocking-label"
+            rejected[pr_num] = "blocking-label"
             continue
 
         if merge_state == "UNSTABLE" or _has_failing_check(pr):
-            rejected[raw_num] = "failing-checks"
+            rejected[pr_num] = "failing-checks"
             continue
 
-        pr_files = _extract_changed_files(pr, raw_num, changed_files_by_pr)
+        pr_files = _extract_changed_files(pr, pr_num, changed_files_by_pr)
         if not pr_files:
-            rejected[raw_num] = "missing-changed-files"
+            rejected[pr_num] = "missing-changed-files"
             continue
 
         tier, lanes = classify_pr_tier_and_lanes(
@@ -348,61 +542,195 @@ def validate_orthogonal_leaf_batch(
             ci_routes,
             files_truncated=_flag(pr, "files_truncated"),
         )
-        tiers_map[raw_num] = tier
-        lanes_map[raw_num] = lanes
-        if tier not in ELIGIBLE_BATCH_TIERS:
-            rejected[raw_num] = f"ineligible-tier:{tier}"
+        tiers_map[pr_num] = tier
+        lanes_map[pr_num] = lanes
+        if tier not in ELIGIBLE_BATCH_TIERS and not allow_root_chains:
+            effective_tiers_map[pr_num] = tier
+            rejected[pr_num] = f"ineligible-tier:{tier}"
             continue
 
-        files_map[raw_num] = frozenset(pr_files)
+        files_map[pr_num] = frozenset(pr_files)
         head_ref = _extract_head_ref(pr)
         if head_ref:
-            heads_map[raw_num] = head_ref
-        auto_merge = bool(pr.get("auto_merge") or pr.get("autoMergeRequest"))
-        eligible.append((TIER_PRIORITY.get(tier, 2), not auto_merge, raw_num))
+            heads_map[pr_num] = head_ref
+        auto_merge_map[pr_num] = bool(pr.get("auto_merge") or pr.get("autoMergeRequest"))
 
-    eligible.sort()
+    # Pass 4: Transitive Order-Ideal closure ("upstream-unhealthy").
+    for pr_num in dag.topo_order:
+        if pr_num in rejected:
+            continue
+        if any(blocker in rejected for blocker in dag.internal_blockers[pr_num]):
+            rejected[pr_num] = "upstream-unhealthy"
+
+    # Pass 5: Monotonic fail-closed effective_tier propagation along DAG.
+    healthy_nodes = [n for n in dag.topo_order if n not in rejected]
+    for n in healthy_nodes:
+        eff_tier = tiers_map[n]
+        eff_prio = TIER_PRIORITY.get(eff_tier, 2)
+        for b in dag.internal_blockers[n]:
+            b_tier = effective_tiers_map.get(b, tiers_map.get(b, "root"))
+            b_prio = TIER_PRIORITY.get(b_tier, 2)
+            if b_prio > eff_prio:
+                eff_prio = b_prio
+                eff_tier = b_tier
+        effective_tiers_map[n] = eff_tier
+
+    # Pass 6: Group healthy candidates into weakly connected dependency units.
+    units = _weakly_connected_units(healthy_nodes, dag.internal_blockers, dag.depths)
+    leaf_units: list[tuple[tuple[int, int, int, bool, int], tuple[int, ...]]] = []
+    multi_root_units: list[tuple[tuple[int, int, int, bool, int], tuple[int, ...]]] = []
+
+    for members in units:
+        unit_tier = max(
+            (effective_tiers_map[n] for n in members),
+            key=lambda t: TIER_PRIORITY.get(t, 2),
+        )
+        unit_tier_rank = TIER_PRIORITY.get(unit_tier, 2)
+        unit_crit = max(dag.critical_path_len.get(n, 1) for n in members)
+        unit_size = len(members)
+        any_auto = any(auto_merge_map.get(n, False) for n in members)
+        min_pr = min(members)
+        sort_key = (unit_tier_rank, -unit_crit, -unit_size, not any_auto, min_pr)
+
+        if unit_tier in ELIGIBLE_BATCH_TIERS:
+            leaf_units.append((sort_key, members))
+        elif unit_size == 1:
+            rejected[members[0]] = f"ineligible-tier:{unit_tier}"
+        else:
+            multi_root_units.append((sort_key, members))
+
+    leaf_units.sort(key=lambda item: item[0])
+    multi_root_units.sort(key=lambda item: item[0])
+
+    # Pass 7: Greedily pack orthogonal docs_only/leaf units.
     selected_list: list[int] = []
     used_files: set[str] = set()
     used_lanes: set[str] = set()
+    leaf_rejected: dict[int, str] = {}
 
-    for _, _, pr_num in eligible:
-        if len(selected_list) >= max_batch_size:
-            rejected[pr_num] = "batch-size-limit"
+    for _, members in leaf_units:
+        remaining = max_batch_size - len(selected_list)
+        if remaining <= 0:
+            for n in members:
+                leaf_rejected[n] = "batch-size-limit"
             continue
-        pr_file_set = files_map[pr_num]
-        pr_lane_set = set(lanes_map[pr_num])
-        if pr_file_set & used_files:
-            rejected[pr_num] = "overlapping-files"
-            continue
-        if pr_lane_set & used_lanes:
-            rejected[pr_num] = "overlapping-lanes"
-            continue
-        selected_list.append(pr_num)
-        used_files.update(pr_file_set)
-        used_lanes.update(pr_lane_set)
 
-    if len(selected_list) < min_batch_size:
-        return _fallback("insufficient-orthogonal-prs")
+        if len(members) <= remaining:
+            candidate_members = list(members)
+            overflow: list[int] = []
+        else:
+            candidate_members, overflow = _order_ideal_prefix(
+                members, dag.internal_blockers, dag.depths, remaining
+            )
+            if not candidate_members:
+                for n in members:
+                    leaf_rejected[n] = "batch-size-limit"
+                continue
 
-    selected_tuple = tuple(selected_list)
-    selected_heads = {n: heads_map[n] for n in selected_tuple if n in heads_map}
-    domino_sel = DominoSelection(
-        selected=selected_tuple,
-        reason="orthogonal-leaf-batch",
-        tiers=tiers_map,
-        lanes=lanes_map,
-    )
-    return BatchPlan(
-        action="build-batch",
-        reason="orthogonal-leaf-batch",
-        selected=selected_tuple,
-        pr_heads=selected_heads,
-        tiers=tiers_map,
-        lanes=lanes_map,
-        rejected=rejected,
-        domino_selection=domino_sel,
-    )
+        unit_files: set[str] = set()
+        unit_lanes: set[str] = set()
+        for n in candidate_members:
+            unit_files.update(files_map[n])
+            unit_lanes.update(lanes_map[n])
+
+        if unit_files & used_files:
+            for n in members:
+                leaf_rejected[n] = "overlapping-files"
+            continue
+        if unit_lanes & used_lanes:
+            for n in members:
+                leaf_rejected[n] = "overlapping-lanes"
+            continue
+
+        selected_list.extend(candidate_members)
+        used_files.update(unit_files)
+        used_lanes.update(unit_lanes)
+        for n in overflow:
+            leaf_rejected[n] = "batch-size-limit"
+
+    if len(selected_list) >= min_batch_size:
+        rejected.update(leaf_rejected)
+        for _, members in multi_root_units:
+            reason_code = "root-in-flight" if root_in_flight else "root-chain-exclusive"
+            for n in members:
+                rejected[n] = reason_code
+        selected_set = set(selected_list)
+        has_internal_edge = any(
+            any(b in selected_set for b in dag.internal_blockers.get(n, ()))
+            for n in selected_list
+        )
+        if has_internal_edge:
+            selected_tuple = tuple(sorted(selected_list, key=lambda n: (dag.depths.get(n, 0), n)))
+            batch_reason = "order-ideal-leaf-batch"
+        else:
+            selected_tuple = tuple(selected_list)
+            batch_reason = "orthogonal-leaf-batch"
+        selected_heads = {n: heads_map[n] for n in selected_tuple if n in heads_map}
+        domino_sel = DominoSelection(
+            selected=selected_tuple,
+            reason=batch_reason,
+            tiers=tiers_map,
+            lanes=lanes_map,
+        )
+        return BatchPlan(
+            action="build-batch",
+            reason=batch_reason,
+            selected=selected_tuple,
+            pr_heads=selected_heads,
+            tiers=tiers_map,
+            lanes=lanes_map,
+            rejected=rejected,
+            domino_selection=domino_sel,
+            depths=depths_map,
+            effective_tiers=effective_tiers_map,
+        )
+
+    # Pass 8: No orthogonal leaf/docs batch met min_batch_size; check multi-PR root chains.
+    if multi_root_units:
+        if root_in_flight:
+            rejected.update(leaf_rejected)
+            for _, members in multi_root_units:
+                for n in members:
+                    rejected[n] = "root-in-flight"
+            return _fallback("root-in-flight")
+
+        if allow_root_chains:
+            _, top_members = multi_root_units[0]
+            included, overflow = _order_ideal_prefix(
+                top_members, dag.internal_blockers, dag.depths, max_batch_size
+            )
+            if len(included) >= min_batch_size:
+                for n in overflow:
+                    rejected[n] = "batch-size-limit"
+                for _, other_members in multi_root_units[1:]:
+                    for n in other_members:
+                        rejected[n] = "root-chain-exclusive"
+                for _, l_members in leaf_units:
+                    for n in l_members:
+                        rejected[n] = "root-chain-exclusive"
+                selected_tuple = tuple(sorted(included, key=lambda n: (dag.depths.get(n, 0), n)))
+                selected_heads = {n: heads_map[n] for n in selected_tuple if n in heads_map}
+                domino_sel = DominoSelection(
+                    selected=selected_tuple,
+                    reason="root-dep-chain-batch",
+                    tiers=tiers_map,
+                    lanes=lanes_map,
+                )
+                return BatchPlan(
+                    action="build-batch",
+                    reason="root-dep-chain-batch",
+                    selected=selected_tuple,
+                    pr_heads=selected_heads,
+                    tiers=tiers_map,
+                    lanes=lanes_map,
+                    rejected=rejected,
+                    domino_selection=domino_sel,
+                    depths=depths_map,
+                    effective_tiers=effective_tiers_map,
+                )
+
+    rejected.update(leaf_rejected)
+    return _fallback("insufficient-orthogonal-prs")
 
 
 def _normalize_pr_heads(
@@ -674,6 +1002,8 @@ def _plan_to_json_dict(plan: BatchPlan) -> dict[str, Any]:
         "selected": list(plan.selected),
         "pr_heads": {str(k): v for k, v in plan.pr_heads.items()},
         "tiers": {str(k): v for k, v in plan.tiers.items()},
+        "effective_tiers": {str(k): v for k, v in plan.effective_tiers.items()},
+        "depths": {str(k): v for k, v in plan.depths.items()},
         "lanes": {str(k): list(v) for k, v in plan.lanes.items()},
         "rejected": {str(k): v for k, v in plan.rejected.items()},
         "domino_selection": {
@@ -728,7 +1058,7 @@ def _parse_int_csv(raw: str) -> list[int]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Domino v2.5 atomic orthogonal Leaf integration-branch batching engine."
+        description="Domino v3 Order-Ideal integration-branch batching engine."
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true", help="Validate orthogonal Leaf/Docs batch.")
@@ -744,6 +1074,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ci-routes", default=".github/ci-routes.json", help="Path to ci-routes.")
     parser.add_argument("--max-batch-size", type=int, default=DEFAULT_MAX_BATCH_SIZE)
     parser.add_argument("--min-batch-size", type=int, default=DEFAULT_MIN_BATCH_SIZE)
+    parser.add_argument(
+        "--root-in-flight",
+        action="store_true",
+        help="Block root dependency chain batches while another root batch is in flight.",
+    )
     parser.add_argument("--base-ref", default="origin/main")
     parser.add_argument("--branch-name", default="")
     parser.add_argument("--repo-dir", default=".")
@@ -789,6 +1124,7 @@ def main(argv: list[str] | None = None) -> int:
             ci_routes,
             max_batch_size=args.max_batch_size,
             min_batch_size=args.min_batch_size,
+            root_in_flight=args.root_in_flight,
         )
         print(json.dumps(_plan_to_json_dict(plan)))
         return 0
