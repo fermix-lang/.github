@@ -1119,11 +1119,23 @@ def main(argv: list[str] | None = None) -> int:
             candidates = []
             ci_routes = load_ci_routes(args.ci_routes)
 
+        open_blockers_map: dict[int, list[int]] | None = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("open_blockers_by_pr"), dict):
+            open_blockers_map = {}
+            for k, v in parsed["open_blockers_by_pr"].items():
+                if str(k).isdigit() and isinstance(v, list):
+                    open_blockers_map[int(k)] = [
+                        int(x)
+                        for x in v
+                        if isinstance(x, int) and not isinstance(x, bool) and x > 0
+                    ]
+
         plan = validate_orthogonal_leaf_batch(
             candidates,
             ci_routes,
             max_batch_size=args.max_batch_size,
             min_batch_size=args.min_batch_size,
+            open_blockers_by_pr=open_blockers_map,
             root_in_flight=args.root_in_flight,
         )
         print(json.dumps(_plan_to_json_dict(plan)))

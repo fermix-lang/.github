@@ -683,5 +683,31 @@ class TestDominoV3OrderIdealBatch(unittest.TestCase):
             self.assertTrue(fail_outcome.delete_branch)
 
 
+
+    def test_cli_plan_reads_open_blockers_by_pr_from_stdin_dict(self) -> None:
+        import io
+        from unittest import mock
+
+        payload = {
+            "prs": [
+                _make_pr(101, ["tools/a.py"], head_sha="1" * 40),
+                _make_pr(102, ["tools/a.py"], head_sha="2" * 40),
+            ],
+            "ci_routes": _sample_routes(),
+            "open_blockers_by_pr": {"102": [101]},
+        }
+        buf = io.StringIO()
+        with (
+            mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
+            mock.patch.object(sys, "stdout", buf),
+        ):
+            rc = batch.main(["--plan"])
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["action"], "build-batch")
+        self.assertEqual(out["selected"], [101, 102])
+        self.assertEqual(out["depths"], {"101": 0, "102": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
