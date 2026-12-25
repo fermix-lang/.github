@@ -1082,5 +1082,182 @@ class DominoV2RootAgingTests(unittest.TestCase):
         self.assertIn("--root-aging-threshold", wf)
 
 
+class DominoV3DependencyDagTests(unittest.TestCase):
+    SAMPLE_ROUTES = DominoV2SchedulerTests.SAMPLE_ROUTES
+
+    def test_linear_chain_topo_depth_critical_path_and_downstream(self) -> None:
+        # 101 blocks 102 blocks 103
+        prs = [_make_pr(103), _make_pr(101), _make_pr(102)]
+        graph = refresh.analyze_pr_dependency_graph(
+            prs,
+            open_blockers_by_pr={102: [101], 103: [102]},
+            raw_tiers={101: "leaf", 102: "docs_only", 103: "docs_only"},
+        )
+        self.assertEqual(graph.topo_order, (101, 102, 103))
+        self.assertEqual(graph.cycle_and_blocked, frozenset())
+        self.assertEqual(graph.depths, {101: 0, 102: 1, 103: 2})
+        self.assertEqual(graph.critical_path_len, {101: 2, 102: 1, 103: 0})
+        self.assertEqual(graph.downstream_count, {101: 2, 102: 1, 103: 0})
+        self.assertEqual(graph.internal_blockers, {101: (), 102: (101,), 103: (102,)})
+        self.assertEqual(graph.external_blockers, {101: (), 102: (), 103: ()})
+        # Monotonic effective tiers: leaf -> docs_only -> docs_only all become leaf
+        self.assertEqual(graph.effective_tiers, {101: "leaf", 102: "leaf", 103: "leaf"})
+
+    def test_diamond_dag_does_not_double_count_downstream(self) -> None:
+        # 101 -> {102, 103} -> 104
+        prs = [_make_pr(101), _make_pr(102), _make_pr(103), _make_pr(104)]
+        graph = refresh.analyze_pr_dependency_graph(
+            prs,
+            open_blockers_by_pr={102: [101], 103: [101], 104: [102, 103]},
+            raw_tiers={101: "docs_only", 102: "docs_only", 103: "docs_only", 104: "leaf"},
+        )
+        self.assertEqual(graph.topo_order, (101, 102, 103, 104))
+        self.assertEqual(graph.depths, {101: 0, 102: 1, 103: 1, 104: 2})
+        self.assertEqual(graph.critical_path_len, {101: 2, 102: 1, 103: 1, 104: 0})
+        self.assertEqual(graph.downstream_count, {101: 3, 102: 1, 103: 1, 104: 0})
+        self.assertEqual(
+            graph.effective_tiers,
+            {101: "docs_only", 102: "docs_only", 103: "docs_only", 104: "leaf"},
+        )
+
+    def test_cycle_self_loop_and_downstream_of_cycle_in_cycle_and_blocked(self) -> None:
+        # 10 -> 11 <-> 12 -> 13, and self-loop 20 -> 20, plus free 30
+        prs = [_make_pr(n) for n in (10, 11, 12, 13, 20, 30)]
+        graph = refresh.analyze_pr_dependency_graph(
+            prs,
+            open_blockers_by_pr={11: [10, 12], 12: [11], 13: [12], 20: [20]},
+            raw_tiers={n: "leaf" for n in (10, 11, 12, 13, 20, 30)},
+        )
+        self.assertEqual(graph.topo_order, (10, 30))
+        self.assertEqual(graph.cycle_and_blocked, frozenset({11, 12, 13, 20}))
+        self.assertEqual(graph.depths, {10: 0, 30: 0})
+        self.assertEqual(graph.critical_path_len, {10: 0, 30: 0})
+        self.assertEqual(graph.downstream_count, {10: 0, 30: 0})
+
+    def test_external_blockers_and_transitive_unhealthy_propagation(self) -> None:
+        # 101 (unhealthy draft) -> 102 -> 103
+        # 201 blocked by external issue #999 -> 202
+        # 301 healthy unblocked
+        prs = [_make_pr(n) for n in (101, 102, 103, 201, 202, 301)]
+        graph = refresh.analyze_pr_dependency_graph(
+            prs,
+            open_blockers_by_pr={102: [101], 103: [102], 201: [999], 202: [201]},
+            raw_tiers={
+                101: "root",
+                102: "docs_only",
+                103: "leaf",
+                201: "leaf",
+                202: "docs_only",
+                301: "docs_only",
+            },
+            unhealthy_prs={101: "draft"},
+        )
+        self.assertEqual(graph.internal_blockers[201], ())
+        self.assertEqual(graph.external_blockers[201], (999,))
+        self.assertEqual(
+            graph.unhealthy_propagated,
+            {
+                102: "upstream-unhealthy",
+                103: "upstream-unhealthy",
+                201: "external-blockers",
+                202: "upstream-unhealthy",
+            },
+        )
+        # Monotonic effective_tiers: root -> docs_only -> leaf all become root
+        self.assertEqual(graph.effective_tiers[101], "root")
+        self.assertEqual(graph.effective_tiers[102], "root")
+        self.assertEqual(graph.effective_tiers[103], "root")
+        self.assertEqual(graph.effective_tiers[201], "leaf")
+        self.assertEqual(graph.effective_tiers[202], "leaf")
+        self.assertEqual(graph.effective_tiers[301], "docs_only")
+
+    def test_select_domino_plan_critical_path_and_downstream_priority(self) -> None:
+        # All leaf PRs, all BEHIND:
+        # #10: auto_merge=True, no downstream (cp=0, ds=0)
+        # #20: auto_merge=False, blocks #21 -> #22 (cp=2, ds=2) -> MUST WIN!
+        # #30: auto_merge=True, blocks #31 and #32 (cp=1, ds=2) -> second
+        prs = [
+            _make_pr(10, auto_merge=True),
+            _make_pr(20, auto_merge=False),
+            _make_pr(21, auto_merge=True),
+            _make_pr(22, auto_merge=True),
+            _make_pr(30, auto_merge=True),
+            _make_pr(31, auto_merge=True),
+            _make_pr(32, auto_merge=True),
+        ]
+        changed = {n: ["tools/tool.rs"] for n in (10, 20, 21, 22, 30, 31, 32)}
+        plan = refresh.select_domino_plan(
+            prs,
+            open_blockers_by_pr={
+                21: [20],
+                22: [21],
+                31: [30],
+                32: [30],
+            },
+            max_domino_refreshes=3,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+        )
+        # Only depth==0 PRs (#10, #20, #30) are eligible; ordered by (-cp, -ds, not auto_merge, num)
+        self.assertEqual(plan.selected, (20, 30, 10))
+        self.assertEqual(plan.critical_path_len[20], 2)
+        self.assertEqual(plan.downstream_count[20], 2)
+        self.assertEqual(plan.critical_path_len[30], 1)
+        self.assertEqual(plan.downstream_count[30], 2)
+
+    def test_weighted_root_aging_halves_threshold_for_blocking_root(self) -> None:
+        # root_aging_threshold=4 -> weighted threshold is max(1, 4 // 2) = 2
+        prs = [
+            _make_pr(10, auto_merge=True),  # docs_only
+            _make_pr(20, auto_merge=True),  # root, no downstream
+            _make_pr(30, auto_merge=False),  # root, blocks #31 -> #32
+            _make_pr(31, auto_merge=True),  # blocked by #30
+            _make_pr(32, auto_merge=True),  # blocked by #31
+        ]
+        changed = {
+            10: ["docs/a.md"],
+            20: ["runtime/a.c"],
+            30: ["bootstrap/b.c"],
+            31: ["tools/c.rs"],
+            32: ["docs/d.md"],
+        }
+        blockers = {31: [30], 32: [31]}
+
+        # Below weighted threshold (1 < 2): docs_only wins
+        below = refresh.select_domino_plan(
+            prs,
+            open_blockers_by_pr=blockers,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+            consecutive_fast_merges=1,
+            root_aging_threshold=4,
+        )
+        self.assertEqual(below.selected, (10,))
+        self.assertEqual(below.reason, "docs_only-single")
+
+        # At weighted threshold (2 >= 2): blocking root #30 promoted over #20 and #10!
+        promoted = refresh.select_domino_plan(
+            prs,
+            open_blockers_by_pr=blockers,
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr=changed,
+            consecutive_fast_merges=2,
+            root_aging_threshold=4,
+        )
+        self.assertEqual(promoted.selected, (30,))
+        self.assertEqual(promoted.reason, "root-aging-promoted")
+
+        # Without blocking roots, consecutive_fast_merges=2 is below threshold=4 -> no promotion
+        unblocked_only = refresh.select_domino_plan(
+            [_make_pr(10), _make_pr(20)],
+            ci_routes=self.SAMPLE_ROUTES,
+            changed_files_by_pr={10: ["docs/a.md"], 20: ["runtime/a.c"]},
+            consecutive_fast_merges=2,
+            root_aging_threshold=4,
+        )
+        self.assertEqual(unblocked_only.selected, (10,))
+        self.assertEqual(unblocked_only.reason, "docs_only-single")
+
+
 if __name__ == "__main__":
     unittest.main()

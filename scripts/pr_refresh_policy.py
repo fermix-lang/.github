@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import heapq
 import json
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -257,11 +258,28 @@ class RefreshDecision:
 
 
 @dataclass(frozen=True)
+class PrDependencyGraph:
+    internal_blockers: dict[int, tuple[int, ...]]
+    external_blockers: dict[int, tuple[int, ...]]
+    topo_order: tuple[int, ...]
+    cycle_and_blocked: frozenset[int]
+    depths: dict[int, int]
+    downstream_count: dict[int, int]
+    critical_path_len: dict[int, int]
+    unhealthy_propagated: dict[int, str]
+    effective_tiers: dict[int, str]
+
+
+@dataclass(frozen=True)
 class DominoSelection:
     selected: tuple[int, ...]
     reason: str
     tiers: dict[int, str]
     lanes: dict[int, tuple[str, ...]]
+    depths: dict[int, int] = field(default_factory=dict)
+    downstream_count: dict[int, int] = field(default_factory=dict)
+    critical_path_len: dict[int, int] = field(default_factory=dict)
+    effective_tiers: dict[int, str] = field(default_factory=dict)
 
 
 def _split_repo(repo: str) -> tuple[str, str]:
@@ -734,6 +752,135 @@ def select_cycle_members(
             members_map.setdefault(pr_num, cycle)
 
     return {k: members_map[k] for k in sorted(members_map)}
+
+
+def analyze_pr_dependency_graph(
+    prs: Sequence[Mapping[str, Any]],
+    open_blockers_by_pr: Mapping[int, Sequence[int] | set[int]] | None = None,
+    *,
+    raw_tiers: Mapping[int, str] | None = None,
+    unhealthy_prs: Mapping[int, str] | set[int] | None = None,
+) -> PrDependencyGraph:
+    """Build and analyze the explicit open-PR dependency DAG using Kahn's algorithm.
+
+    - Splits `open_blockers_by_pr` into `internal_blockers` (in open PR set, keeping
+      self-loops so Kahn catches them as cycles) and `external_blockers` (not in open
+      PR set, e.g. open issues or external refs).
+    - Runs O(V + E) Kahn topological sort with deterministic min-heap tie-breaking by
+      PR number. Nodes whose in-degree never reaches 0 go into `cycle_and_blocked`.
+    - Forward pass computes strictly monotone `depths` (`depths[u] < depths[v]`),
+      monotonic fail-closed `effective_tiers` (by `TIER_PRIORITY`), and transitive
+      `unhealthy_propagated` (`"external-blockers"` or `"upstream-unhealthy"`).
+    - Reverse pass computes `critical_path_len` and diamond-safe `downstream_count`
+      (distinct transitive downstream open PRs via set union).
+    """
+    open_pr_nums = sorted(
+        {
+            raw_num
+            for pr in prs
+            if isinstance((raw_num := pr.get("number")), int)
+            and not isinstance(raw_num, bool)
+            and raw_num > 0
+        }
+    )
+    open_pr_set = set(open_pr_nums)
+    blockers_map = open_blockers_by_pr or {}
+
+    unhealthy_set: set[int] = set()
+    if isinstance(unhealthy_prs, Mapping | set | frozenset):
+        for k in unhealthy_prs:
+            if isinstance(k, int) and not isinstance(k, bool) and k > 0:
+                unhealthy_set.add(k)
+
+    internal_blockers: dict[int, tuple[int, ...]] = {}
+    external_blockers: dict[int, tuple[int, ...]] = {}
+    dependents: dict[int, list[int]] = {n: [] for n in open_pr_nums}
+    indegree: dict[int, int] = {n: 0 for n in open_pr_nums}
+
+    for v in open_pr_nums:
+        raw_deps = blockers_map.get(v, ())
+        cleaned = sorted(
+            {d for d in raw_deps if isinstance(d, int) and not isinstance(d, bool) and d > 0}
+        )
+        ib = tuple(d for d in cleaned if d in open_pr_set)
+        eb = tuple(d for d in cleaned if d not in open_pr_set)
+        internal_blockers[v] = ib
+        external_blockers[v] = eb
+        indegree[v] = len(ib)
+        for u in ib:
+            dependents[u].append(v)
+
+    # Kahn's topological sort with deterministic min-heap tie-breaking.
+    ready: list[int] = [n for n in open_pr_nums if indegree[n] == 0]
+    heapq.heapify(ready)
+    topo_list: list[int] = []
+    while ready:
+        u = heapq.heappop(ready)
+        topo_list.append(u)
+        for v in dependents[u]:
+            indegree[v] -= 1
+            if indegree[v] == 0:
+                heapq.heappush(ready, v)
+
+    topo_order = tuple(topo_list)
+    cycle_and_blocked = frozenset(open_pr_set - set(topo_list))
+
+    # Forward pass along topological order.
+    depths: dict[int, int] = {}
+    effective_tiers: dict[int, str] = {}
+    unhealthy_propagated: dict[int, str] = {}
+
+    for v in topo_order:
+        ib = internal_blockers[v]
+        depths[v] = 0 if not ib else 1 + max(depths[u] for u in ib)
+
+        base_tier = raw_tiers.get(v) if raw_tiers is not None else None
+        best_tier = base_tier if base_tier in TIER_PRIORITY else "root"
+        best_rank = TIER_PRIORITY[best_tier]
+        for u in ib:
+            u_tier = effective_tiers[u]
+            u_rank = TIER_PRIORITY.get(u_tier, 2)
+            if u_rank > best_rank:
+                best_tier = u_tier
+                best_rank = u_rank
+        effective_tiers[v] = best_tier
+
+        if external_blockers[v]:
+            unhealthy_propagated[v] = "external-blockers"
+        elif any(u in unhealthy_set or u in unhealthy_propagated for u in ib):
+            unhealthy_propagated[v] = "upstream-unhealthy"
+
+    # Reverse pass along reversed topological order.
+    critical_path_len: dict[int, int] = {}
+    downstream_count: dict[int, int] = {}
+    reachable: dict[int, set[int]] = {}
+
+    for u in reversed(topo_order):
+        valid_deps = [v for v in dependents[u] if v in critical_path_len]
+        if not valid_deps:
+            critical_path_len[u] = 0
+            reachable[u] = set()
+            downstream_count[u] = 0
+        else:
+            critical_path_len[u] = 1 + max(critical_path_len[v] for v in valid_deps)
+            desc: set[int] = set()
+            for v in valid_deps:
+                desc.add(v)
+                desc.update(reachable[v])
+            reachable[u] = desc
+            downstream_count[u] = len(desc)
+
+    return PrDependencyGraph(
+        internal_blockers=internal_blockers,
+        external_blockers=external_blockers,
+        topo_order=topo_order,
+        cycle_and_blocked=cycle_and_blocked,
+        depths=depths,
+        downstream_count=downstream_count,
+        critical_path_len=critical_path_len,
+        unhealthy_propagated=unhealthy_propagated,
+        effective_tiers=effective_tiers,
+    )
 
 
 def _extract_pr_labels(pr: Mapping[str, Any]) -> set[str]:
@@ -1214,41 +1361,50 @@ def select_domino_plan(
     consecutive_fast_merges: int = 0,
     root_aging_threshold: int = DEFAULT_ROOT_AGING_THRESHOLD,
 ) -> DominoSelection:
-    """Select next Domino refresh target(s) with lane priority, aging, failover, and leaf batching.
+    """Select next Domino refresh target(s) with DAG priority, aging, failover, and batching.
 
     1. Applies the 5-condition `seed-refresh` exemption before skipping blocking labels.
-    2. Checks up-to-date eligible open PRs: if any Root PR has active checks (and zero
+    2. Computes `analyze_pr_dependency_graph` across all open PRs using raw tiers and
+       directly unhealthy PRs.
+    3. Restricts eligible candidates to healthy `depth == 0` PRs (no open internal or
+       external blockers, not in `cycle_and_blocked`).
+    4. Checks up-to-date eligible open PRs: if any Root PR has active checks (and zero
        failing checks), returns `selected=()` with `reason="root-in-flight"`. Failed
        up-to-date PRs do NOT block advancement (head-failure failover).
-    3. Sorts eligible `BEHIND` PRs by `(tier_rank, not auto_merge, pr_number)` so
-       `docs_only` (0) and `leaf` (1) drain before `root` (2).
-    4. Anti-starvation aging: if `root_aging_threshold > 0` and
-       `consecutive_fast_merges >= root_aging_threshold` and at least one eligible
-       `BEHIND` Root PR exists, promotes the top eligible `BEHIND` Root PR
-       (strictly `batch_size = 1`, ordered by `(not auto_merge, pr_number)`) with
-       `reason="root-aging-promoted"`.
-    5. When `leaf_batch_mode` is True (or `max_leaf_batch > 1`) and the top candidate is
+    5. Sorts eligible `BEHIND` PRs by
+       `(tier_rank, -critical_path_len, -downstream_count, not auto_merge, pr_number)`
+       so `docs_only` (0) and `leaf` (1) drain before `root` (2), and within a tier,
+       PRs blocking longer dependency chains / more downstream PRs drain first.
+    6. Weighted root aging: when `root_aging_threshold > 0`, any eligible `BEHIND`
+       Root PR with `downstream_count > 0` uses effective threshold
+       `max(1, root_aging_threshold // 2)` and promotes the top weighted-aged Root PR
+       ordered by `(-critical_path_len, -downstream_count, not auto_merge, pr_number)`
+       with `reason="root-aging-promoted"`. Unblocked roots still use
+       `root_aging_threshold`.
+    7. When `leaf_batch_mode` is True (or `max_leaf_batch > 1`) and the top candidate is
        `docs_only` or `leaf`, greedily selects up to `max_leaf_batch` pairwise
        file-disjoint AND lane-disjoint Leaf/Docs PRs. Root PRs remain `batch_size = 1`.
     """
     if max_domino_refreshes <= 0:
         return DominoSelection(selected=(), reason="disabled", tiers={}, lanes={})
 
-    blockers_map = open_blockers_by_pr or {}
     behind_set: set[int] = {
         n
         for n in (behind_prs or ())
         if isinstance(n, int) and not isinstance(n, bool) and n > 0
     }
+    raw_tiers: dict[int, str] = {}
     tiers_map: dict[int, str] = {}
     lanes_map: dict[int, tuple[str, ...]] = {}
     files_map: dict[int, frozenset[str]] = {}
-    behind_candidates: list[tuple[int, bool, int]] = []
+    unhealthy_prs: dict[int, str] = {}
+    pr_by_num: list[tuple[int, Mapping[str, Any]]] = []
 
     for pr in prs:
         raw_num = pr.get("number")
         if isinstance(raw_num, bool) or not isinstance(raw_num, int) or raw_num <= 0:
             continue
+        pr_by_num.append((raw_num, pr))
 
         is_draft = bool(pr.get("isDraft") or pr.get("is_draft"))
         is_cross_repo = bool(pr.get("isCrossRepository") or pr.get("is_cross_repository"))
@@ -1256,29 +1412,58 @@ def select_domino_plan(
         merge_state = str(
             pr.get("mergeStateStatus") or pr.get("merge_state_status") or ""
         ).strip().upper()
-
-        if is_draft or is_cross_repo:
-            continue
-        if mergeable == "CONFLICTING" or merge_state == "DIRTY":
-            continue
-        if blockers_map.get(raw_num):
-            continue
-
         pr_files = _extract_pr_changed_files(pr, raw_num, changed_files_by_pr)
-        if _effective_blocking_labels(pr, changed_files=pr_files):
-            continue
-        if merge_state == "UNSTABLE" or _has_failing_status_check(pr):
-            continue
+
+        if is_draft:
+            unhealthy_prs[raw_num] = "draft"
+        elif is_cross_repo:
+            unhealthy_prs[raw_num] = "cross-repo"
+        elif mergeable == "CONFLICTING" or merge_state == "DIRTY":
+            unhealthy_prs[raw_num] = "conflicting"
+        elif _effective_blocking_labels(pr, changed_files=pr_files):
+            unhealthy_prs[raw_num] = "blocking-label"
+        elif merge_state == "UNSTABLE" or _has_failing_status_check(pr):
+            unhealthy_prs[raw_num] = "failing-check"
 
         tier, lanes = classify_pr_tier_and_lanes(
             pr_files,
             ci_routes,
             files_truncated=_is_files_truncated(pr),
         )
-        tiers_map[raw_num] = tier
-        lanes_map[raw_num] = lanes
-        files_map[raw_num] = frozenset(pr_files or ())
+        raw_tiers[raw_num] = tier
+        if raw_num not in unhealthy_prs:
+            tiers_map[raw_num] = tier
+            lanes_map[raw_num] = lanes
+            files_map[raw_num] = frozenset(pr_files or ())
 
+    dep_graph = analyze_pr_dependency_graph(
+        prs,
+        open_blockers_by_pr,
+        raw_tiers=raw_tiers,
+        unhealthy_prs=unhealthy_prs,
+    )
+
+    behind_candidates: list[tuple[int, int, int, bool, int]] = []
+    for raw_num, pr in pr_by_num:
+        if raw_num in unhealthy_prs:
+            continue
+        if raw_num in dep_graph.cycle_and_blocked:
+            tiers_map.pop(raw_num, None)
+            lanes_map.pop(raw_num, None)
+            continue
+        if dep_graph.external_blockers.get(raw_num):
+            tiers_map.pop(raw_num, None)
+            lanes_map.pop(raw_num, None)
+            continue
+        if dep_graph.depths.get(raw_num) != 0:
+            tiers_map.pop(raw_num, None)
+            lanes_map.pop(raw_num, None)
+            continue
+
+        tier = tiers_map.get(raw_num, "root")
+        merge_state = str(
+            pr.get("mergeStateStatus") or pr.get("merge_state_status") or ""
+        ).strip().upper()
         is_git_behind = raw_num in behind_set or bool(pr.get("is_behind"))
         is_explicitly_up_to_date = (
             merge_state not in {"BEHIND", "UNKNOWN", ""}
@@ -1294,11 +1479,19 @@ def select_domino_plan(
                     reason="root-in-flight",
                     tiers=tiers_map,
                     lanes=lanes_map,
+                    depths=dep_graph.depths,
+                    downstream_count=dep_graph.downstream_count,
+                    critical_path_len=dep_graph.critical_path_len,
+                    effective_tiers=dep_graph.effective_tiers,
                 )
             continue
 
         auto_merge = bool(pr.get("auto_merge") or pr.get("autoMergeRequest"))
-        behind_candidates.append((TIER_PRIORITY.get(tier, 2), not auto_merge, raw_num))
+        cp = dep_graph.critical_path_len.get(raw_num, 0)
+        ds = dep_graph.downstream_count.get(raw_num, 0)
+        behind_candidates.append(
+            (TIER_PRIORITY.get(tier, 2), -cp, -ds, not auto_merge, raw_num)
+        )
 
     if not behind_candidates:
         return DominoSelection(
@@ -1306,32 +1499,66 @@ def select_domino_plan(
             reason="no-eligible-behind",
             tiers=tiers_map,
             lanes=lanes_map,
+            depths=dep_graph.depths,
+            downstream_count=dep_graph.downstream_count,
+            critical_path_len=dep_graph.critical_path_len,
+            effective_tiers=dep_graph.effective_tiers,
         )
 
     behind_candidates.sort()
 
-    if root_aging_threshold > 0 and consecutive_fast_merges >= root_aging_threshold:
-        root_candidates = [
-            pr_num
-            for _, _, pr_num in behind_candidates
-            if tiers_map.get(pr_num, "root") == "root"
-        ]
-        if root_candidates:
+    if root_aging_threshold > 0:
+        weighted_threshold = max(1, root_aging_threshold // 2)
+        weighted_roots: list[tuple[int, int, bool, int]] = []
+        all_roots: list[tuple[int, int, bool, int]] = []
+        for _, neg_cp, neg_ds, not_auto, pr_num in behind_candidates:
+            if tiers_map.get(pr_num, "root") == "root":
+                entry = (neg_cp, neg_ds, not_auto, pr_num)
+                all_roots.append(entry)
+                if -neg_ds > 0:
+                    weighted_roots.append(entry)
+        if weighted_roots and consecutive_fast_merges >= weighted_threshold:
+            weighted_roots.sort()
             return DominoSelection(
-                selected=(root_candidates[0],),
+                selected=(weighted_roots[0][3],),
                 reason="root-aging-promoted",
                 tiers=tiers_map,
                 lanes=lanes_map,
+                depths=dep_graph.depths,
+                downstream_count=dep_graph.downstream_count,
+                critical_path_len=dep_graph.critical_path_len,
+                effective_tiers=dep_graph.effective_tiers,
+            )
+        if all_roots and consecutive_fast_merges >= root_aging_threshold:
+            all_roots.sort()
+            return DominoSelection(
+                selected=(all_roots[0][3],),
+                reason="root-aging-promoted",
+                tiers=tiers_map,
+                lanes=lanes_map,
+                depths=dep_graph.depths,
+                downstream_count=dep_graph.downstream_count,
+                critical_path_len=dep_graph.critical_path_len,
+                effective_tiers=dep_graph.effective_tiers,
             )
 
     use_leaf_batch = leaf_batch_mode or (max_leaf_batch is not None and max_leaf_batch > 1)
     if not use_leaf_batch:
-        selected = tuple(pr_num for _, _, pr_num in behind_candidates[:max_domino_refreshes])
+        selected = tuple(pr_num for _, _, _, _, pr_num in behind_candidates[:max_domino_refreshes])
         top_tier = tiers_map.get(selected[0], "root")
         reason = f"{top_tier}-single" if len(selected) == 1 else "domino-batch"
-        return DominoSelection(selected=selected, reason=reason, tiers=tiers_map, lanes=lanes_map)
+        return DominoSelection(
+            selected=selected,
+            reason=reason,
+            tiers=tiers_map,
+            lanes=lanes_map,
+            depths=dep_graph.depths,
+            downstream_count=dep_graph.downstream_count,
+            critical_path_len=dep_graph.critical_path_len,
+            effective_tiers=dep_graph.effective_tiers,
+        )
 
-    top_pr = behind_candidates[0][2]
+    top_pr = behind_candidates[0][4]
     top_tier = tiers_map.get(top_pr, "root")
     if top_tier == "root":
         return DominoSelection(
@@ -1339,6 +1566,10 @@ def select_domino_plan(
             reason="root-single",
             tiers=tiers_map,
             lanes=lanes_map,
+            depths=dep_graph.depths,
+            downstream_count=dep_graph.downstream_count,
+            critical_path_len=dep_graph.critical_path_len,
+            effective_tiers=dep_graph.effective_tiers,
         )
 
     batch_limit = max(1, max_leaf_batch if max_leaf_batch is not None else max_domino_refreshes)
@@ -1346,7 +1577,7 @@ def select_domino_plan(
     used_files: set[str] = set()
     used_lanes: set[str] = set()
 
-    for _, _, pr_num in behind_candidates:
+    for _, _, _, _, pr_num in behind_candidates:
         tier = tiers_map.get(pr_num, "root")
         if tier == "root":
             continue
@@ -1368,6 +1599,10 @@ def select_domino_plan(
         reason=reason,
         tiers=tiers_map,
         lanes=lanes_map,
+        depths=dep_graph.depths,
+        downstream_count=dep_graph.downstream_count,
+        critical_path_len=dep_graph.critical_path_len,
+        effective_tiers=dep_graph.effective_tiers,
     )
 
 
