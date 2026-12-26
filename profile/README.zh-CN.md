@@ -88,16 +88,15 @@ flowchart LR
 
 #### 生态实时快照（跨仓 SSOT）
 
-- **发行版与编译器 ABI**：`v1.0.0-beta.1` · `ABI v1.0.0-beta.1 (1.0.0-beta.1)`（`"FMX1"`）· `2` 个 Stage-1 标准库模块（`bootstrap/stage1/stdlib_*.fmx`）
-- **形式化证明（Lean 4）**：`38` 个已验证 `.lean` 模块（[`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal)）
-- **纯 Fermix 系统轮子**：`59` 个已验证轮子（[`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels)）
-- **裸机内核模块**：`27` 个纯 Fermix 模块（[`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src)）
+- **发行版与编译器 ABI**：`1.0.0-beta.2` · `ABI v1.0.0-beta.2 (1.0.0-beta.2)`（`"FMX1"`）· `2` 个 Stage-1 标准库模块（`bootstrap/stage1/stdlib_*.fmx`）
+- **形式化证明（Lean 4）**：`46` 个已验证 `.lean` 模块（[`fermix-formal/FermixFormal/`](https://github.com/fermix-lang/fermix-formal/tree/main/FermixFormal)）
+- **纯 Fermix 系统轮子**：`62` 个已验证轮子（[`fermix-wheels/wheels/`](https://github.com/fermix-lang/fermix-wheels/tree/main/wheels)）
+- **裸机内核模块**：`31` 个纯 Fermix 模块（[`fermix-os/kernel/src/`](https://github.com/fermix-lang/fermix-os/tree/main/kernel/src)）
 
 #### 开放中的社区讨论（Discussions）
 
-- [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/fermix-lang/fermix/discussions/63) · `General`
-- [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33) · `Announcements`
-
+- [fermix#63 — Performance Optimization Hub · 性能优化追踪总览](https://github.com/orgs/fermix-lang/discussions/63) · `General`
+- [fermix#33 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/orgs/fermix-lang/discussions/33) · `Announcements`
 
 _本区块由 `fermix-lang` 组织下所有公开仓库的 Discussions 与 Issues 自动刷新。_
 <!-- AUTO:END -->
