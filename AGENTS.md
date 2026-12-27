@@ -29,14 +29,9 @@ Documentation, governance, and CI/test entropy reviews across all 5 `fermix-lang
 
 Default review mode is **Dynamic Routing Mode** (`00_dispatch_router` activates however many relevant critics concrete risk warrants + mandatory `07_fact_checker` and `01_tavern_keeper`). **Full-House Mode** is triggered only by explicit owner command.
 
-## 3. Dual-Layer Split & 4-Lane Trae Cloud Claiming Protocol
+## 3. Trae Cloud Agent Entry Point
 
-- **Architecture Layer (`human:architecture`)**: Maintainers and Doc Tavern Roundtables decide architecture, ABI contracts, cross-repo boundaries, and governance policies. Cloud agents never unilaterally alter `human:architecture` decisions.
-- **Execution Layer (`2 accounts × 2 agents = 4 lanes`)**:
-  - Active lanes: `lane:agent-1`, `lane:agent-2`, `lane:agent-3`, `lane:agent-4`.
-  - **Eligible Tasks**: Only claim issues labeled `agent:ready` that do not carry `human:architecture`, `status:in-progress`, or `status:blocked`. Prefer `track:no-seed` tasks decoupled from legacy C23 seed code.
-  - **Claim Lock**: Apply your assigned `lane:agent-N` and `status:in-progress` labels before starting work, and comment your branch name on the issue.
-  - **Blocked Handoff**: If blocked by an unresolved spec question, missing dependency, or protected-file boundary, remove `status:in-progress`, apply `status:blocked`, and post a concise blocker note for maintainer triage.
+- **Trae Cloud sessions**: Read [`governance/TRAE_CLOUD.md`](governance/TRAE_CLOUD.md) before starting work for the 4-Lane claiming protocol, continuous multi-issue queueing, and cloud enforcement boundaries (local desktop IDE hooks remain in `scripts/trae_hook_guard.py` and do not run in Trae Cloud).
 
 ## 4. Local Verification Commands
 
