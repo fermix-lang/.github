@@ -546,9 +546,16 @@ _GREEN_CHECK_CONCLUSIONS: frozenset[str] = frozenset({"SUCCESS", "SKIPPED", "NEU
 
 
 def all_status_checks_green(status_checks: Any) -> bool:
-    """Return True iff statusCheckRollup has at least one check and all are completed & green."""
+    """Return True iff statusCheckRollup has at least one check and all are completed & green.
+
+    Superseded concurrency-cancelled CheckRuns are tolerated only when another
+    completed run with the exact same non-empty check name is green and no run
+    for that check is still in progress or failed.
+    """
     if not isinstance(status_checks, list | tuple) or not status_checks:
         return False
+    check_runs_by_name: dict[str, list[tuple[str, str]]] = {}
+    unnamed_idx = 0
     for entry in status_checks:
         if not isinstance(entry, dict):
             return False
@@ -559,7 +566,25 @@ def all_status_checks_green(status_checks: Any) -> bool:
             continue
         status = str(entry.get("status") or "").strip().upper()
         conclusion = str(entry.get("conclusion") or "").strip().upper()
-        if status != "COMPLETED" or conclusion not in _GREEN_CHECK_CONCLUSIONS:
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            unnamed_idx += 1
+            key = f"__unnamed_{unnamed_idx}"
+        else:
+            key = name
+        check_runs_by_name.setdefault(key, []).append((status, conclusion))
+
+    for runs in check_runs_by_name.values():
+        # Any pending/in-progress or hard-failed run fails closed.
+        has_green = False
+        for status, conclusion in runs:
+            if status != "COMPLETED":
+                return False
+            if conclusion in _GREEN_CHECK_CONCLUSIONS:
+                has_green = True
+            elif conclusion != "CANCELLED":
+                return False
+        if not has_green:
             return False
     return True
 

@@ -119,5 +119,10 @@ jobs:
             gh pr merge "$PR_NUMBER" --repo "$REPO" --disable-auto
             echo "Disabled auto-merge (--disable-auto) on PR #${PR_NUMBER}."
           else
-            echo "No auto-merge state change needed on PR #${PR_NUMBER}."
+            if python3 .fermix-control-plane/scripts/auto_merge_policy.py               --pr-json "$pr_json"               --check-clean-ready > /dev/null; then
+              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash
+              echo "PR #${PR_NUMBER} had auto-merge enabled and is CLEAN with all checks green; merged via --squash."
+            else
+              echo "No auto-merge state change needed on PR #${PR_NUMBER}."
+            fi
           fi
