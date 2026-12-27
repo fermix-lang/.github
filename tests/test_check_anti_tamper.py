@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -148,7 +150,10 @@ class AntiTamperEvaluationTests(unittest.TestCase):
             paths_file.write_text("security/policy.md\n", encoding="utf-8")
 
             err_buf = io.StringIO()
-            with redirect_stderr(err_buf):
+            with (
+                patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}),
+                redirect_stderr(err_buf),
+            ):
                 rc = cat.main(
                     [
                         "--config",
@@ -165,7 +170,10 @@ class AntiTamperEvaluationTests(unittest.TestCase):
             self.assertIn("security/policy.md", err_buf.getvalue())
 
             out_buf = io.StringIO()
-            with redirect_stdout(out_buf):
+            with (
+                patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}),
+                redirect_stdout(out_buf),
+            ):
                 rc_ok = cat.main(
                     [
                         "--config",
