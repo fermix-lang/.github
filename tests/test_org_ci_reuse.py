@@ -500,6 +500,28 @@ class CiRouterTests(unittest.TestCase):
             {"governance": True, "leaf_lane": True, "root_lane": True},
         )
 
+    def test_path_traversal_segments_fail_closed(self) -> None:
+        for bad_path in ("../secret.txt", "docs/../kernel/boot.S", "docs\\..\\secret.md"):
+            with self.subTest(bad_path=bad_path):
+                res = self.router.compute_routes(
+                    self.generic_manifest,
+                    event="pull_request",
+                    files=[bad_path],
+                )
+                self.assertEqual(res["mode"], "full")
+                self.assertIn("traversal", res["reason"])
+                self.assertTrue(all(res["lanes"].values()))
+
+    def test_unmatched_file_under_known_top_level_dir_fails_closed(self) -> None:
+        res = self.router.compute_routes(
+            self.generic_manifest,
+            event="pull_request",
+            files=["pkg/new_unmatched_file.rs"],
+        )
+        self.assertEqual(res["mode"], "full")
+        self.assertIn("unmatched path", res["reason"])
+        self.assertTrue(all(res["lanes"].values()))
+
 
 class WorkflowAndActionInvariantsTests(unittest.TestCase):
     def test_ci_route_action_structure_and_no_shell_interpolation(self) -> None:

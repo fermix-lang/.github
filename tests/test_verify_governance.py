@@ -338,6 +338,68 @@ class VerifyGovernanceAgentReadyClosingRefsTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
+    def test_html_comments_stripped_before_metadata_and_closing_checks(self) -> None:
+        # Commented-out Chinese block, Summary, and tracking ref must NOT pass.
+        commented_body = (
+            "<!-- <details><summary>简体中文</summary>假内容</details> -->\n"
+            "<!-- ## Summary -->\n"
+            "<!-- Closes #123 / Tracking: none -->\n"
+            "## Verification\n- [x] Tested\n"
+        )
+        errors = gov.check_pr_metadata(
+            pr_title="feat(ci): harden gate",
+            pr_body=commented_body,
+        )
+        joined = "\n".join(errors)
+        self.assertIn("简体中文", joined)
+        self.assertIn("## Summary", joined)
+        self.assertIn("tracking Issue", joined)
+
+        # Commented-out Closes #59 must NOT satisfy agent:ready closing check.
+        closing_errors = gov.check_agent_ready_closing_refs(
+            pr_title="feat(os): task",
+            pr_body="## Summary\nRefs #59\n<!-- Closes #59 -->\n",
+            repo="fermix-lang/fermix-os",
+            issue_fetcher=lambda _r, _n: _make_issue(state="open", labels=["agent:ready"]),
+        )
+        self.assertEqual(len(closing_errors), 1)
+
+    def test_placeholder_check_ignores_html_comments_and_code_but_rejects_prose(self) -> None:
+        clean_with_comment_and_code = (
+            "<!-- [TODO] template guidance -->\n"
+            "<details><summary>简体中文</summary>\n\n说明 `PLACEHOLDER` 示例。\n\n</details>\n\n"
+            "## Summary\nRemove leftover markers.\n\n"
+            "```text\nTBD FIXME PLACEHOLDER\n```\n\n"
+            "Refs: #80\n\n"
+            "## Verification\n- [x] Tested\n"
+        )
+        self.assertEqual(
+            gov.check_pr_metadata("fix(gov): strip html comments", clean_with_comment_and_code),
+            [],
+        )
+
+        dirty_body = (
+            "<details><summary>简体中文</summary>\n\n[待补充]\n\n</details>\n\n"
+            "## Summary\nDetails TBD.\n\n"
+            "Refs: #80\n\n"
+            "## Verification\n- [x] Tested\n"
+        )
+        errors = gov.check_pr_metadata("fix(gov): strip html comments", dirty_body)
+        self.assertTrue(any("unresolved placeholder" in e for e in errors))
+
+        inline_comment_literal = (
+            "<details><summary>简体中文</summary>\n\n"
+            "剥离 `<!-- ... -->` 注释，避免 `[TODO]` / `TBD` 误报。\n\n"
+            "</details>\n\n"
+            "## Summary\nStrip `<!-- ... -->` comments outside code spans.\n\n"
+            "Refs: #80\n\n"
+            "## Verification\n- [x] Tested\n"
+        )
+        self.assertEqual(
+            gov.check_pr_metadata("fix(gov): strip html comments", inline_comment_literal),
+            [],
+        )
+
 
 class VerifyGovernanceLicenseAndTrademarkHygieneTests(unittest.TestCase):
     def test_accepts_full_spdx_expression_in_org_repo(self) -> None:

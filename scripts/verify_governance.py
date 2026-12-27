@@ -547,6 +547,34 @@ def parse_pr_labels(raw_labels: str) -> set[str]:
     return {lbl.strip() for lbl in raw_labels.split(",") if lbl.strip()}
 
 
+HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
+CODE_FENCE_RE = re.compile(r"```[\s\S]*?```")
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+_CODE_OR_COMMENT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)|(<!--[\s\S]*?-->)")
+PR_PLACEHOLDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "[TODO]/[TBD]/[FIXME]",
+        re.compile(r"\[(?:TODO|TBD|FIXME|Insert\b[^\]]*|待补充|待填写)\]", re.IGNORECASE),
+    ),
+    ("TBD/FIXME/PLACEHOLDER", re.compile(r"\b(?:TBD|FIXME|PLACEHOLDER)\b")),
+    ("Lorem ipsum", re.compile(r"\bLorem ipsum\b", re.IGNORECASE)),
+)
+
+
+def _strip_html_comments(text: str) -> str:
+    """Remove HTML comments while leaving fenced and inline code spans untouched."""
+    return _CODE_OR_COMMENT_RE.sub(
+        lambda m: m.group(1) if m.group(1) is not None else "",
+        text,
+    )
+
+
+def _strip_comments_and_code(text: str) -> str:
+    cleaned = CODE_FENCE_RE.sub("", text)
+    cleaned = INLINE_CODE_RE.sub("", cleaned)
+    return HTML_COMMENT_RE.sub("", cleaned)
+
+
 def check_pr_metadata(
     pr_title: str,
     pr_body: str,
@@ -566,28 +594,34 @@ def check_pr_metadata(
             "(e.g. `docs(profile): ...`)."
         )
     if pr_body:
+        effective_body = _strip_html_comments(pr_body)
+        prose_body = _strip_comments_and_code(pr_body)
+        for label, pattern in PR_PLACEHOLDER_PATTERNS:
+            if pattern.search(prose_body):
+                errors.append(f"PR body contains unresolved placeholder ({label}).")
+
         details_zh_match = re.search(
             r"(?ms)^\s*<details\b[^>]*>\s*<summary>\s*简体中文\s*</summary>.*?</details>",
-            pr_body,
+            effective_body,
         )
         if details_zh_match is None:
             errors.append(
                 "PR body must include a `<details><summary>简体中文</summary>` section "
                 "before `## Summary`."
             )
-        if "## Summary" not in pr_body:
+        if "## Summary" not in effective_body:
             errors.append("PR body must include an English `## Summary` section.")
         elif details_zh_match is not None:
-            en_pos = pr_body.index("## Summary")
+            en_pos = effective_body.index("## Summary")
             if details_zh_match.start() > en_pos:
                 errors.append(
                     "PR body must place `<details><summary>简体中文</summary>` before `## Summary`."
                 )
-        if "## Verification" not in pr_body or "- [" not in pr_body:
+        if "## Verification" not in effective_body or "- [" not in effective_body:
             errors.append("PR body must include a `## Verification` checklist with checkboxes.")
 
         if title_match is not None and title_match.group(1) in TRACKING_REQUIRED_TYPES:
-            combined = f"{title}\n{pr_body}"
+            combined = f"{title}\n{effective_body}"
             if not TRACKING_REF_RE.search(combined):
                 errors.append(
                     "PRs with type `feat`, `fix`, or `perf` must reference a tracking Issue "
@@ -689,7 +723,7 @@ def check_agent_ready_closing_refs(
     if pr_labels and HUMAN_FAST_TRACK_LABEL in pr_labels:
         return []
 
-    combined = f"{pr_title}\n{pr_body}"
+    combined = f"{pr_title}\n{_strip_html_comments(pr_body)}"
     default_repo = repo.strip()
     referenced = _extract_issue_refs(combined, ISSUE_REF_SCAN_RE, default_repo)
     if not referenced:
