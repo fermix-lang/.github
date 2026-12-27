@@ -975,5 +975,62 @@ class AutoMergePolicyTests(unittest.TestCase):
         self.assertEqual(payload["action"], "disable")
 
 
+    def test_all_status_checks_green_tolerates_superseded_cancelled_run(self) -> None:
+        checks = [
+            {
+                "__typename": "CheckRun",
+                "name": "Evaluate & Enable Auto-Merge",
+                "status": "COMPLETED",
+                "conclusion": "CANCELLED",
+            },
+            {
+                "__typename": "CheckRun",
+                "name": "Evaluate & Enable Auto-Merge",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+            },
+            {
+                "__typename": "CheckRun",
+                "name": "PR Governance Gate",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+            },
+        ]
+        self.assertTrue(amp.all_status_checks_green(checks))
+
+    def test_all_status_checks_green_rejects_unrecovered_cancelled_or_failure(self) -> None:
+        only_cancelled = [
+            {
+                "__typename": "CheckRun",
+                "name": "Evaluate & Enable Auto-Merge",
+                "status": "COMPLETED",
+                "conclusion": "CANCELLED",
+            },
+        ]
+        self.assertFalse(amp.all_status_checks_green(only_cancelled))
+
+        cancelled_plus_failure = [
+            {
+                "__typename": "CheckRun",
+                "name": "Test Matrix",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+            },
+            {
+                "__typename": "CheckRun",
+                "name": "Test Matrix",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+            },
+        ]
+        self.assertFalse(amp.all_status_checks_green(cancelled_plus_failure))
+
+    def test_pr_auto_merge_workflow_serializes_without_cancelling(self) -> None:
+        wf_path = ROOT / ".github" / "workflows" / "pr-auto-merge.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        self.assertIn("cancel-in-progress: false", text)
+        self.assertNotIn("cancel-in-progress: true", text)
+
+
 if __name__ == "__main__":
     unittest.main()
