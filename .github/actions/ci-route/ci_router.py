@@ -24,6 +24,11 @@ from typing import Any
 DEFAULT_SCHEMA = "ci-routes-v1"
 
 
+def _has_traversal_segment(raw_path: str) -> bool:
+    """Return True if *raw_path* contains a parent-directory traversal segment ``..``."""
+    return ".." in raw_path.strip().replace("\\", "/").split("/")
+
+
 def normalize_repo_path(raw_path: str) -> str:
     """Normalize a repository-relative POSIX path."""
     cleaned = raw_path.strip().replace("\\", "/")
@@ -172,6 +177,13 @@ def compute_routes(
             "lanes": _all_lanes_true(manifest),
         }
 
+    raw_traversal = [p for p in (files or []) if _has_traversal_segment(p)]
+    if raw_traversal:
+        return _full(
+            f"path '{raw_traversal[0]}' contains traversal segment '..' (fail-closed)",
+            [normalize_repo_path(f) for f in (files or []) if normalize_repo_path(f)],
+        )
+
     normalized_input_files: list[str] | None = None
     if files is not None:
         normalized_input_files = [
@@ -197,6 +209,13 @@ def compute_routes(
         changed_files = normalized_input_files
         if not changed_files:
             return _full("empty changed files list (fail-closed)", [])
+
+    for path in changed_files:
+        if _has_traversal_segment(path):
+            return _full(
+                f"path '{path}' contains traversal segment '..' (fail-closed)",
+                changed_files,
+            )
 
     for path in changed_files:
         for full_pat in always_full_paths:
@@ -246,6 +265,19 @@ def compute_routes(
                 f"event '{event}' touched non-docs path '{non_doc}' (fail-closed)",
                 changed_files,
             )
+
+    if known_top_level:
+        all_rule_patterns = [
+            pat
+            for lane_cfg in lanes_cfg.values()
+            for pat in lane_cfg.get("patterns", [])
+        ] + docs_only_patterns
+        for path in changed_files:
+            if not any(match_pattern(path, pat) for pat in all_rule_patterns):
+                return _full(
+                    f"unmatched path '{path}' under known top-level directory (fail-closed)",
+                    changed_files,
+                )
 
     lane_decisions: dict[str, bool] = {}
     for lane_name, lane_cfg in lanes_cfg.items():
