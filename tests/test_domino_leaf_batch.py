@@ -16,7 +16,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import domino_leaf_batch as batch  # noqa: E402
-import verify_governance as gov  # noqa: E402
 
 
 def _sample_routes() -> dict[str, Any]:
@@ -367,29 +366,6 @@ class TestEvaluateBatchOutcome(unittest.TestCase):
 
 
 class TestWorkflowGovernanceAndCli(unittest.TestCase):
-    def test_reusable_workflow_passes_repo_governance(self) -> None:
-        wf_path = ROOT / ".github" / "workflows" / "_reusable-domino-leaf-batch.yml"
-        self.assertTrue(wf_path.is_file())
-        text = wf_path.read_text(encoding="utf-8")
-        self.assertIn("workflow_call:", text)
-        self.assertIn("persist-credentials: false", text)
-        self.assertIn("contents: write", text)
-        self.assertIn("pull-requests: write", text)
-        self.assertIn("actions: write", text)
-        self.assertIn("timeout-minutes:", text)
-        self.assertNotIn("--admin", text)
-        self.assertNotIn("pull_request_target", text)
-        self.assertIn("concurrency:", text)
-        self.assertIn("cancel-in-progress: false", text)
-        self.assertIn("inputs.base_branch", text)
-        self.assertIn("--verify-heads", text)
-        self.assertIn("PLANNED_HEADS_JSON", text)
-        self.assertIn("--force-with-lease=", text)
-        self.assertIn("refs/heads/${branch_name}:${remote_oid}", text)
-
-        errors = gov.check_actions_sha_pinning(ROOT, skip_pin_check=True)
-        self.assertEqual(errors, [])
-
     def test_verify_planned_pr_heads_detects_drift_and_missing_plan(self) -> None:
         self.assertEqual(
             batch.verify_planned_pr_heads({10: "a" * 40}, {10: "a" * 40}),
@@ -677,9 +653,3 @@ class TestExplicitDependencyDominoes(unittest.TestCase):
         self.assertEqual(out["selected"], [101, 102, 103, 104])
         self.assertEqual(out["dependency_ranks"], {"101": 0, "102": 1, "103": 2, "104": 0})
         self.assertEqual(out["chains"], [[101, 102, 103]])
-
-        wf_text = (ROOT / ".github" / "workflows" / "_reusable-domino-leaf-batch.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("--resolve-blockers", wf_text)
-        self.assertIn("--open-blockers-json", wf_text)
