@@ -67,13 +67,10 @@ REQUIRED_FILES: tuple[str, ...] = (
     ".github/actions/actionlint/action.yml",
     ".github/workflows/_reusable-release.yml",
     ".github/workflows/ci.yml",
-    ".github/workflows/ci-refresh-open-prs.yml",
     ".github/workflows/org-sync.yml",
     ".github/workflows/notify-org-sync.yml",
     ".github/workflows/pr-governance.yml",
-    ".github/workflows/sync-agent-labels.yml",
     ".github/workflows/sync-cross-repo-pins.yml",
-    ".github/workflows/sync-issue-checklist.yml",
     ".github/dependabot.yml",
 )
 

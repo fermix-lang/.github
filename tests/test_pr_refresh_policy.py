@@ -565,17 +565,6 @@ class GraphQLBatchingTests(unittest.TestCase):
         self.assertEqual(rc2, 0)
         self.assertEqual(json.loads(buf_blockers.getvalue()), {"21": [20]})
 
-    def test_workflow_uses_paginated_graphql_and_no_per_pr_rest_blockers(self) -> None:
-        wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertNotIn("gh pr list", wf)
-        self.assertNotIn('repos/${REPO}/issues/${ref_n}', wf)
-        self.assertIn("--fetch-open-prs", wf)
-        self.assertIn("--resolve-blockers", wf)
-        self.assertIn("--select-fetch-candidates", wf)
-        self.assertIn("--has-gate-change", wf)
-
 
 class DominoV2SchedulerTests(unittest.TestCase):
     SAMPLE_ROUTES: dict[str, Any] = {
@@ -848,13 +837,6 @@ class DominoV2SchedulerTests(unittest.TestCase):
         self.assertEqual(out["reason"], "docs_only-single")
         self.assertEqual(out["tiers"]["41"], "docs_only")
 
-        wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("max_leaf_batch", wf)
-        self.assertIn('if [ "$EVENT_NAME" != "push" ]', wf)
-        self.assertIn("--with-reason", wf)
-
 
 class DominoV2RootAgingTests(unittest.TestCase):
     SAMPLE_ROUTES = DominoV2SchedulerTests.SAMPLE_ROUTES
@@ -1073,13 +1055,6 @@ class DominoV2RootAgingTests(unittest.TestCase):
         out2 = json.loads(buf2.getvalue())
         self.assertEqual(out2["selected"], [20])
         self.assertEqual(out2["reason"], "root-aging-promoted")
-
-        wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("root_aging_threshold:", wf)
-        self.assertIn("--count-fast-merges-ref", wf)
-        self.assertIn("--root-aging-threshold", wf)
 
 
 if __name__ == "__main__":

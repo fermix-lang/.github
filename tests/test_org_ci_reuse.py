@@ -621,14 +621,11 @@ class WorkflowAndActionInvariantsTests(unittest.TestCase):
         self.assertEqual(len(run_blocks), 1)
         self.assertNotIn("${{", run_blocks[0])
 
-        # Verify all 6 hardened workflows declare strictly `contents: read` at top level
+        # Verify all 3 remaining hardened workflows declare strictly `contents: read` at top level
         for wf_name in (
             "_reusable-pr-comment.yml",
             "_reusable-release.yml",
-            "ci-refresh-open-prs.yml",
             "org-sync.yml",
-            "sync-agent-labels.yml",
-            "sync-issue-checklist.yml",
         ):
             wf_path = ROOT / ".github" / "workflows" / wf_name
             _assert_no_duplicate_yaml_keys(wf_path)
@@ -641,13 +638,6 @@ class WorkflowAndActionInvariantsTests(unittest.TestCase):
                 "contents: read",
                 f"{wf_name}: top-level permissions must be strictly contents: read",
             )
-
-        # Verify sync-agent-labels wires --sync-review-impact-labels
-        sal_wf = (ROOT / ".github" / "workflows" / "sync-agent-labels.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("sync_review_impact_labels:", sal_wf)
-        self.assertIn("--sync-review-impact-labels", sal_wf)
 
 
 if __name__ == "__main__":
