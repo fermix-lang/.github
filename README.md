@@ -18,16 +18,14 @@ Organization control plane for **[fermix-lang](https://github.com/fermix-lang)**
 | [`scripts/sync_issue_checklist.py`](scripts/sync_issue_checklist.py) · [`scripts/sync_roadmap_drift.py`](scripts/sync_roadmap_drift.py) · [`scripts/pr_refresh_policy.py`](scripts/pr_refresh_policy.py) · [`scripts/sync_pin_drift.py`](scripts/sync_pin_drift.py) | Issue checklist auto-tick & dry-run validator (`Check:`/`Done:`), roadmap/Discussion drift auditor, scoped PR refresh policy, and cross-repo SSOT pin-drift auditor |
 | [`scripts/trae_hook_guard.py`](scripts/trae_hook_guard.py) | Guard hook validating `.trae/hooks.json` and protected control-plane redlines |
 | [`.github/actions/actionlint/action.yml`](.github/actions/actionlint/action.yml) | Digest-pinned shared `actionlint` composite action |
-| [`.github/workflows/`](.github/workflows/) | SHA-pinned CI (`ci.yml`), profile & drift sync (`org-sync.yml`), reusable release workflow (`_reusable-release.yml`), and reusable workflows (`notify-org-sync.yml`, `pr-governance.yml`, `sync-issue-checklist.yml`, `ci-refresh-open-prs.yml`) |
+| [`.github/workflows/`](.github/workflows/) | SHA-pinned CI (`ci.yml`), profile & drift sync (`org-sync.yml`), reusable release workflow (`_reusable-release.yml`), cross-repo pin sync (`sync-cross-repo-pins.yml`), and reusable workflows (`notify-org-sync.yml`, `pr-governance.yml`) |
 
 ## Reusable Org Workflows & Anti-Drift Gates
 
 Business repositories (`fermix`, `fermix-formal`, `fermix-wheels`, `fermix-os`) can adopt org-wide governance and anti-drift automation by pinning any reusable workflow to a **40-character commit SHA** of `fermix-lang/.github`:
 
 - **PR Governance, Tracking Gate & Actionlint** ([`.github/workflows/pr-governance.yml`](.github/workflows/pr-governance.yml)): Validates Conventional Commit PR titles, tracking references on `feat`/`fix`/`perf` PRs (`Refs: #N` / `Fixes #N` / `Check:` / `Tracking: none`), bilingual PR bodies (`<details><summary>简体中文</summary>` before `## Summary`, `## Verification`), pre-merge `--dry-run --strict` validation of `Check:`/`Done:` Issue directives, and digest-pinned `actionlint`.
-- **Auto-Tick Issue Checklists** ([`.github/workflows/sync-issue-checklist.yml`](.github/workflows/sync-issue-checklist.yml)): Parses `Check:` / `Done:` / `Checklist:` directives in pushed commits or merged PR bodies (with `Refs: #N` / `(#N)` fallback) and idempotently ticks matching `- [ ]` checkboxes on the referenced Issue.
 - **Roadmap & Discussion Drift Audit** ([`scripts/sync_roadmap_drift.py`](scripts/sync_roadmap_drift.py)): Runs inside `org-sync.yml` to detect unchecked `- [ ]` roadmap items whose referenced Issues are closed or PRs are merged, emitting Actions warnings (or auto-ticking with `--apply`).
-- **Auto-Refresh Stale Open PRs** ([`.github/workflows/ci-refresh-open-prs.yml`](.github/workflows/ci-refresh-open-prs.yml)): When CI or governance gates change on `main`, evaluates open same-repo PRs via `scripts/pr_refresh_policy.py` and either updates affected branches (when `ci_bot_token` is supplied) or dispatches CI with a deduplicated HTML-marker reminder comment.
 - **Near-Real-Time Org-Sync Dispatch** ([`.github/workflows/notify-org-sync.yml`](.github/workflows/notify-org-sync.yml)): Triggers `org-sync.yml` via `repository_dispatch` on issue/discussion updates.
 
 ### Caller Example (Org-Sync Dispatch)
