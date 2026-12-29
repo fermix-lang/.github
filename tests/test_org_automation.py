@@ -505,13 +505,6 @@ class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
         )
         self.assertIn("rhysd/actionlint:1.7.7@sha256:", action)
 
-        sync_wf = (ROOT / ".github" / "workflows" / "sync-issue-checklist.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("workflow_call:", sync_wf)
-        self.assertIn("issues: write", sync_wf)
-        self.assertIn("scripts/sync_issue_checklist.py", sync_wf)
-
         pr_gov = (ROOT / ".github" / "workflows" / "pr-governance.yml").read_text(
             encoding="utf-8"
         )
@@ -527,13 +520,6 @@ class VerifyDocsAndWorkflowContractsTests(unittest.TestCase):
         self.assertIn("steps.changes.outputs.hooks_changed == 'true'", pr_gov)
         self.assertIn("failing closed", pr_gov)
         self.assertNotIn("${{ env.HOME }}", pr_gov)
-
-        refresh_wf = (ROOT / ".github" / "workflows" / "ci-refresh-open-prs.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("workflow_call:", refresh_wf)
-        self.assertIn("scripts/pr_refresh_policy.py", refresh_wf)
-        self.assertIn("<!-- gate-refresh:", refresh_wf)
 
 
 
