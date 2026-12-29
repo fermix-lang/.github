@@ -4,7 +4,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25446058.svg)](https://doi.org/10.5281/zenodo.25446058) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--2312--6913-A6CE39?style=flat-square&logo=orcid&logoColor=white)](https://orcid.org/0009-0008-2312-6913)
 
-**默认安全子集零 UB（Safe-subset zero-UB by default）、面向人类与 AI 协同设计的系统编程语言——以真实系统基建轮子反向锤炼编译器。**
+**默认安全子集零 UB（Safe-subset zero-UB by default）的系统编程语言——以真实系统基建轮子检验编译器。**
 
 **Fermix** 让你无需垃圾回收、也无需 `'a` 生命周期标注，就能编写操作系统内核、嵌入式固件、CLI 工具以及可供 C/Rust 调用的库；它通过零 Rust 自举编译器输出可读的 ISO C23/C99/C89 代码。第一次接触 Fermix？**[新手从这里开始 / Start Here → fermix-lang/fermix](https://github.com/fermix-lang/fermix)**。
 
@@ -67,15 +67,11 @@ flowchart LR
 
 完整分阶段路线图与公开待办见 **[fermix-lang/fermix#33 — 项目路线图与公开待办](https://github.com/fermix-lang/fermix/discussions/33)**
 
-- **Now — 已发布标签 `v1.0.0-beta.1`**：
-  - 零 Rust 自举 Stage-1 `fermix` 编译器（`bootstrap/stage1/` 与逐字节 ISO C23 种子）及 `ABI 1.0.0-beta.1`（`"FMX1"` 不透明 VWT、`! E` 降级与 LP64/ILP32 验证）。
+- **Now — CalVer 发版（`vYYYY.MM.DD-<compat>`）与稳定 `ABI 1.0.0`**：
+  - 零 Rust 自举 Stage-1 `fermix` 编译器（`bootstrap/stage1/` 与逐字节 ISO C23 种子）及稳定 `ABI 1.0.0`（`"FMX1"` 不透明 VWT、单调前缀 PWT、`! E` 降级与 LP64/ILP32 验证）。
+  - 仓库发布标签统一采用 CalVer 加兼容后缀（例如 `v2026.12.29-abi1`、`v2026.12.29-lean4.36`），各包清单保留 SemVer。
   - Stage-1 原生泛型标准库容器（`stdlib_generic.fmx` 中的 `Vec[T]` / `HashMap[K, V]` / `RingBuf[T]`）、多轨编译与标准输出（`--profile=hosted|freestanding|verify|audit`、`--c-std=c23|c99|c89`、`emit-lean` `fmx-lean-v1` 证明义务与 `fmx-lean-v2` 桥接元数据、`emit-tv` `fmx-tv-v3`），以及嵌入式原语（`@checked_*`/`@saturating_*`/`@wrapping_*`、`@bitfield` + `@mmio`、有界循环 `loop(max = N)`）。
   - 已验证的生态证明、用户态轮子与裸机内核模块实时数量统一见下方 SSOT 快照：[`fermix-formal`](https://github.com/fermix-lang/fermix-formal)（零 `sorry`、`nanoda` 复验）、[`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels)，以及 [`fermix-os`](https://github.com/fermix-lang/fermix-os) M0–M4（`ACPI/APIC SMP`、`VirtIO-blk`、`CapTable`、`Ring-3 ELF64`、`IsolationDomain` `"FMX1"` 驱动热升级、能力隔离 `VFS/FMXFS001` 与 Shell，支持 Ventoy 启动的 UEFI Live ISO、GOP 帧缓冲、xHCI HID 与 4P+4LPE 混合调度器；其中 `4P+4LPE` 路径另有 QEMU OVMF 对称回退验证覆盖）。
-- **Now — `v1.0.0-beta.1` 之后已合入 `main` 的进展**：
-  - `fermix#160` 单调前缀协议见证表（PWT），推进 ABI `v1.0.0-beta.2` 加固。
-  - `fermix#162` Stage-1 发布二进制 strip 后体积降至 `690.36 KiB`（仍处于 `768 KiB` 预算内）。
-  - `fermix#163` `@export` 弹性泛型 VWT 字典（resilient generics）。
-  - `fermix-formal` 已扩展至 38 个 `.lean` 模块。
 - **Next（近期推进）**：自举 `fmt` 与 JSON-RPC `lsp` 及 VS Code 扩展增强，以及 UEFI 桌面与中文终端打磨。
 - **Later（远期演进）**：结构化异步与网络 I/O、DWARF/PDB 原生调试、包分发 lockfile 供应链以及独立原生后端（`x86_64` / `ARM64` / `WebAssembly`）。
 
