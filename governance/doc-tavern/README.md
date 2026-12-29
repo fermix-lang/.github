@@ -10,7 +10,7 @@
 - [`fermix-lang/fermix-wheels`](https://github.com/fermix-lang/fermix-wheels)（纯 Fermix 系统基建轮子）
 - [`fermix-lang/fermix-os`](https://github.com/fermix-lang/fermix-os)（纯 Fermix 裸机 `x86_64` 操作系统内核）
 
-公开辩论统一归档于 [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) 的 `Doc Tavern (文档酒馆)` Announcement 分类；`fermix-lang/.github` 与 `fermix-lang/fermix-formal` 不单独开设 Discussion，统一借道 `fermix-lang/fermix` 归档。
+评审裁决与接力账本统一归档于对应仓库的 Git 本地目录 `docs/governance/doc-tavern/`（例如 [`fermix/docs/governance/doc-tavern/`](https://github.com/fermix-lang/fermix/tree/main/docs/governance/doc-tavern)）。**GitHub Discussions 仅限人类交流与反馈，严禁再向 Discussions 发布机器日志或文档酒馆裁决帖。**
 
 文档酒馆与确定性工程 CI 门禁实行**双轨分治**：
 
@@ -37,7 +37,7 @@
 
 ### 核心资产清单
 
-- [SOP.md](SOP.md)：Doc Tavern v4 双模式调度、表面路由矩阵、共激活配对、前置探针、双层协作协议、四阶段对抗评审协议与 GitHub Discussions 锁定楼层模板。
+- [SOP.md](SOP.md)：Doc Tavern v4 双模式调度、表面路由矩阵、共激活配对、前置探针、双层协作协议、四阶段对抗评审协议与仓库本地 `docs/governance/doc-tavern/` 归档规范。
 - [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md)：双层圆桌架构（组织底座 + v4 系统刺头 `12`–`16` 映射 + 5 仓库专属领域插件与触发规则）。
 - [RUBRIC.md](RUBRIC.md)：二元放行门禁（Pass / Fail）、事实核查一票否决红线与评审观察维度。
 - **必选底座锚点（3）**：
@@ -83,4 +83,4 @@
   - **Roundtable / Human (`human:architecture`)**: Decides language semantics, ABI contracts, cross-repo boundaries, governance redlines, and roadmap trade-offs.
   - **Trae Cloud Agents (4 lanes: `lane:agent-1`..`lane:agent-4`)**: Execute spec-locked `agent:ready` tasks; the single source for lane selection priority, claim locks, and blocked handoff lives in [`AGENTS.md` Section 3](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol).
 
-Debates for all 5 repositories (with `.github` and `fermix-formal` sharing the host channel) are archived in the **Announcement-format** `Doc Tavern (文档酒馆)` category under [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions). Threads are **locked immediately after creation**, making the full adversarial chain-of-thought publicly read-only while restricting posting strictly to maintainers and authorized assistant accounts.
+Audit verdicts and relay ledgers for all 5 repositories are archived strictly in Git under each repository's `docs/governance/doc-tavern/` directory (e.g. [`fermix/docs/governance/doc-tavern/`](https://github.com/fermix-lang/fermix/tree/main/docs/governance/doc-tavern)). **GitHub Discussions is reserved for human conversation and feedback only; posting machine logs or Doc Tavern verdicts to Discussions is prohibited.**

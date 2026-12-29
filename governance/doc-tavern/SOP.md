@@ -4,11 +4,11 @@
 
 本 SOP 托管于 `fermix-lang/.github/governance/doc-tavern/SOP.md`，作为全部 5 个 `fermix-lang` 组织仓库（`.github`、`fermix`、`fermix-formal`、`fermix-wheels`、`fermix-os`）的统一评审与协作协议单一真源（SSOT）。各业务仓库仅保留指向本目录的引用，不再分叉维护副本。
 
-### 一、GitHub Discussions 公开思维链通道规范
+### 一、仓库本地归档规范（`docs/governance/doc-tavern/`）
 
-1. 统一在 [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) 使用专用 **Announcement** 格式分类（`Doc Tavern (文档酒馆)`，仅维护者可新建主题）；`fermix-lang/.github` 与 `fermix-lang/fermix-formal` 不单独开设 Discussion，统一借道该频道归档。
-2. 开题发布主楼后，**立即锁定（Lock）该 Discussion**。锁定后外部访客完全公开只读，仅具备 `Write` / `Maintain` / `Admin` 权限的维护者与 AI 助理账号可继续追加辩论楼层。
-3. 每次聚焦 1 个明确审计目标（1 份/组中英文配对文档，或 1 项专项治理/ABI/密码/能力/形式化/CI 审计主题），正文保持干净克制，仅在页尾附一条指向对应酒馆 Discussion 的审计溯源链接。
+1. 所有评审裁决与夜间/阶段接力账本统一以 Markdown 文件提交到对应仓库本地目录 `docs/governance/doc-tavern/`（索引置于 `INDEX.md`）。
+2. **GitHub Discussions 仅用于人类社区交流与反馈**，明文禁止向 GitHub Discussions 发布任何机器日志或文档酒馆裁决帖。
+3. 每次聚焦 1 个明确审计目标（1 份/组中英文配对文档，或 1 项专项治理/ABI/密码/能力/形式化/CI 审计主题），正文保持干净克制。
 
 ### 二、三模式调度、22 角色总池与领域插件协议（v4.1）
 
@@ -55,7 +55,7 @@
 
 Hosted in `fermix-lang/.github/governance/doc-tavern/SOP.md`, this SOP is the single authoritative governance protocol for all 5 `fermix-lang` repositories (`.github`, `fermix`, `fermix-formal`, `fermix-wheels`, and `fermix-os`).
 
-1. **Public Read-Only Debate Channel**: Open one thread per audit target in the `Doc Tavern (文档酒馆)` Announcement category under [`fermix-lang/fermix` Discussions](https://github.com/fermix-lang/fermix/discussions) (`.github` and `fermix-formal` share this host channel) and **lock it immediately** so external readers have transparent read-only access while maintainers and authorized assistant accounts post structured debate floors.
+1. **Repository-Local Archive (`docs/governance/doc-tavern/`)**: Commit audit verdicts and relay ledgers directly to Git under `docs/governance/doc-tavern/` (indexed by `INDEX.md`). **GitHub Discussions is reserved for human conversation and feedback only; posting machine logs or Doc Tavern verdicts to Discussions is prohibited.**
 2. **Three Dispatch Modes, 22-Role Pool (v4.1), Co-Activation & Pre-flight Probes (Floor 0)**:
    - **22-Role Pool (v4.1)**: 3 mandatory anchors (`00`, `01`, `07`) + 19 selectable critics (6 base critics `02`–`06`/`08`, 3 web-surface critics `09`–`11`, 5 systems/ABI/crypto/capability/formal/embedded critics `12`–`16`, 4 extended web/architecture/pipeline critics `17`–`20`, and **`21` Org Control-Plane & Multi-Repo Coordinator**).
    - **Org Joint Council Mode (v4.1)**: Invoked for multi-repo control-plane audits, reusable workflow supply-chain hardening, and cross-repo pin/refresh governance, activating Persona `21` (Org Control-Plane & Multi-Repo Coordinator).

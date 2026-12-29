@@ -4,7 +4,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25446058.svg)](https://doi.org/10.5281/zenodo.25446058) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--2312--6913-A6CE39?style=flat-square&logo=orcid&logoColor=white)](https://orcid.org/0009-0008-2312-6913)
 
-**A systems programming language with safe-subset zero-UB by default, built for both humans and AI — forged by real-world infrastructure wheels.**
+**A systems programming language with safe-subset zero-UB by default, validated by real-world infrastructure wheels.**
 
 **Fermix** lets you build kernels, embedded firmware, CLI tools, and C/Rust-callable libraries without a garbage collector and without `'a` lifetime annotations. It compiles to readable ISO C23/C99/C89 through a zero-Rust self-hosted compiler. New to Fermix? **[Start Here / 新手从这里开始 → fermix-lang/fermix](https://github.com/fermix-lang/fermix)**.
 
@@ -67,15 +67,11 @@ Following a GNU-inspired separation of concerns, we isolate the compiler, formal
 
 Full phased roadmap & public TODO: **[fermix-lang/fermix#33 — Roadmap & Public TODO](https://github.com/fermix-lang/fermix/discussions/33)**
 
-- **Now — tagged release `v1.0.0-beta.1`**:
-  - Zero-Rust self-hosted Stage-1 `fermix` compiler (`bootstrap/stage1/` + byte-for-byte ISO C23 seed) and `ABI 1.0.0-beta.1` (`"FMX1"` opaque VWT, `! E` lowering, LP64/ILP32 verified).
+- **Now — CalVer releases (`vYYYY.MM.DD-<compat>`) & stable `ABI 1.0.0`**:
+  - Zero-Rust self-hosted Stage-1 `fermix` compiler (`bootstrap/stage1/` + byte-for-byte ISO C23 seed) and stable `ABI 1.0.0` (`"FMX1"` opaque VWT, monotonic-prefix PWT, `! E` lowering, LP64/ILP32 verified).
+  - Repository release tags use CalVer with a compatibility suffix (e.g. `v2026.12.29-abi1`, `v2026.12.29-lean4.36`), while individual package manifests retain SemVer.
   - Stage-1 native generic containers (`Vec[T]`, `HashMap[K, V]`, `RingBuf[T]` in `stdlib_generic.fmx`), multi-profile & multi-standard codegen (`--profile=hosted|freestanding|verify|audit`, `--c-std=c23|c99|c89`, `emit-lean` `fmx-lean-v1` proof obligations & `fmx-lean-v2` bridge metadata, `emit-tv` `fmx-tv-v3`), and embedded primitives (`@checked_*`/`@saturating_*`/`@wrapping_*`, `@bitfield` + `@mmio`, bounded `loop(max = N)`).
   - Verified ecosystem proofs, userland wheels, and bare-metal kernel modules are counted live in the SSOT snapshot below: [`fermix-formal`](https://github.com/fermix-lang/fermix-formal) (zero `sorry`, `nanoda` verified), [`fermix-wheels`](https://github.com/fermix-lang/fermix-wheels), and [`fermix-os`](https://github.com/fermix-lang/fermix-os) M0–M4 (`ACPI/APIC SMP`, `VirtIO-blk`, `CapTable`, `Ring-3 ELF64`, `IsolationDomain` `"FMX1"` live driver hot-upgrade, capability `VFS/FMXFS001` & Shell, Ventoy-bootable UEFI Live ISO with GOP framebuffer + xHCI HID + 4P+4LPE hybrid scheduler; the `4P+4LPE` path is additionally covered by symmetric fallback validation under QEMU OVMF).
-- **Now — merged on `main` since `v1.0.0-beta.1`**:
-  - `fermix#160` monotonic-prefix protocol witness tables (PWT) for ABI `v1.0.0-beta.2` hardening.
-  - `fermix#162` stripped Stage-1 release binary at `690.36 KiB` (within the `768 KiB` budget).
-  - `fermix#163` `@export` elastic generic VWT dictionary (resilient generics).
-  - `fermix-formal` has grown to 38 `.lean` modules.
 - **Next**: Self-hosted `fmt` & JSON-RPC `lsp` + enhanced VS Code extension, and UEFI desktop/CJK terminal polish.
 - **Later**: Structured async & networking I/O, DWARF/PDB debugging, package supply-chain lockfiles, and independent native backends (`x86_64` / `ARM64` / `WebAssembly`).
 
