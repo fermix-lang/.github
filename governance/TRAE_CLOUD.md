@@ -16,7 +16,8 @@
   - **Eligible tasks**: Claim only issues labeled `agent:ready` without `human:architecture`, `status:in-progress`, or `status:blocked`. Prefer `track:no-seed` tasks when present.
   - **Step 1 atomic claim**: Before creating a branch or editing files, claim the issue with:
     `gh issue edit <ISSUE_NUMBER> --remove-label agent:ready --add-label lane:agent-N --add-label status:in-progress`
-  - **Continuous multi-issue queueing**: After opening a verified PR on an orthogonal branch, proceed to the next eligible `agent:ready` issue in your assigned lane rather than stopping idle after one PR, staying strictly within allowed file boundaries.
+  - **Draft PR only (no auto-merge / no rollbacks)**: Cloud agents **must** open every PR strictly as a Draft PR (`gh pr create --draft ...`). Never call `gh pr ready`, never enable auto-merge (`gh pr merge --auto`), and never merge a PR directly (`gh pr merge`). Promoting a Draft PR to Ready for Review and merging remain strictly maintainer / daytime-review actions.
+  - **Continuous multi-issue queueing**: After opening a verified **Draft PR** on an orthogonal branch, proceed to the next eligible `agent:ready` issue in your assigned lane rather than stopping idle after one Draft PR, staying strictly within allowed file boundaries.
   - **Blocked handoff**: If blocked by an unresolved spec question, missing dependency, or protected-file boundary, remove `status:in-progress`, apply `status:blocked`, and post a concise blocker note for maintainer triage.
 
 ## 3. Cloud Container Environment Notes
