@@ -48,26 +48,31 @@ class SyncAgentLabelsTests(unittest.TestCase):
             "agent:ready",
             "stage0-break-glass",
             "track:no-seed",
+            "lane:agent-1",
+            "lane:agent-2",
+            "lane:agent-3",
+            "lane:agent-4",
         ):
             self.assertNotIn(protected, sal.ALLOWED_LABELS)
+        for retired_lane in ("lane:agent-1", "lane:agent-2", "lane:agent-3", "lane:agent-4"):
+            self.assertIn(retired_lane, sal.RETIRED_NOISE_LABELS)
 
-    def test_mutual_exclusion_rejects_conflicting_lane(self) -> None:
-        client = FakeClient({46: {"agent:ready", "status:in-progress", "lane:agent-1"}})
+    def test_mutual_exclusion_rejects_duplicate_in_progress_claim(self) -> None:
+        client = FakeClient({46: {"agent:ready", "status:in-progress"}})
         payload = {
             "action": "opened",
             "pull_request": {
                 "number": 99,
                 "title": "test(os): work on #46",
-                "body": "Refs #46\nLane: agent-2",
-                "head": {"ref": "feat/lane-2-os-46"},
+                "body": "Refs #46",
+                "head": {"ref": "feat/os-46"},
             },
         }
         actions = sal.handle_pull_request_event(client, "fermix-lang/fermix-os", payload)
         self.assertEqual(len(actions), 1)
         self.assertEqual(client.added, [])
         self.assertEqual(client.removed, [])
-        self.assertIn("lane:agent-1", client.issue_labels[46])
-        self.assertNotIn("lane:agent-2", client.issue_labels[46])
+        self.assertEqual(client.issue_labels[46], {"agent:ready", "status:in-progress"})
         self.assertEqual(len(client.comments), 1)
         self.assertIn("Mutual-exclusion claim conflict", client.comments[0][1])
 
@@ -83,8 +88,7 @@ class SyncAgentLabelsTests(unittest.TestCase):
             },
         }
         sal.handle_pull_request_event(client, "fermix-lang/fermix-wheels", open_payload)
-        self.assertIn("status:in-progress", client.issue_labels[15])
-        self.assertIn("lane:agent-1", client.issue_labels[15])
+        self.assertEqual(client.issue_labels[15], {"agent:ready", "status:in-progress"})
 
         blocked_payload = {
             "action": "edited",
@@ -133,7 +137,7 @@ class SyncAgentLabelsTests(unittest.TestCase):
             "action": "created",
             "issue": {"number": 46, "labels": [{"name": "agent:ready"}]},
             "comment": {
-                "body": "/claim lane:agent-1",
+                "body": "/claim",
                 "author_association": "MEMBER",
                 "user": {"login": "github-actions[bot]"},
             },
@@ -147,7 +151,7 @@ class SyncAgentLabelsTests(unittest.TestCase):
             "action": "created",
             "issue": {"number": 46, "labels": [{"name": "agent:ready"}]},
             "comment": {
-                "body": "/claim lane:agent-3",
+                "body": "/claim",
                 "author_association": "MEMBER",
                 "user": {"login": "3y3y3y-huaiji"},
             },
@@ -155,7 +159,7 @@ class SyncAgentLabelsTests(unittest.TestCase):
         sal.handle_issue_comment_event(client, "fermix-lang/fermix-os", member_payload)
         self.assertEqual(
             client.issue_labels[46],
-            {"agent:ready", "status:in-progress", "lane:agent-3"},
+            {"agent:ready", "status:in-progress"},
         )
 
 
@@ -192,7 +196,7 @@ class SyncAgentLabelsTests(unittest.TestCase):
         self.assertEqual(client.issue_labels[139], {"human:architecture"})
         self.assertEqual(
             client.issue_labels[177],
-            {"agent:ready", "status:in-progress", "lane:agent-3"},
+            {"agent:ready", "status:in-progress"},
         )
         self.assertEqual(client.comments, [])
 

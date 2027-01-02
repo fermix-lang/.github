@@ -10,7 +10,7 @@ Organization control plane for **[fermix-lang](https://github.com/fermix-lang)**
 | Path | Purpose |
 | --- | --- |
 | [`profile/README.md`](profile/README.md) · [`profile/README.zh-CN.md`](profile/README.zh-CN.md) | Bilingual organization landing page with synced Discussions & Help-Wanted Issue signals across all 4 core repositories |
-| [`AGENTS.md`](AGENTS.md) | Control-plane redlines, Doc Tavern SSOT entry points, 4-lane claiming protocol, and local verification commands |
+| [`AGENTS.md`](AGENTS.md) | Control-plane redlines, Doc Tavern SSOT entry points, `status:in-progress` claiming protocol, and local verification commands |
 | [`GOVERNANCE.md`](GOVERNANCE.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SECURITY.md`](SECURITY.md) · [`SUPPORT.md`](SUPPORT.md) · [`TRADEMARK.md`](TRADEMARK.md) | Organization-wide community health and governance defaults inherited across `fermix-lang` repositories |
 | [`governance/doc-tavern/`](governance/doc-tavern/) | Org-wide Doc Tavern SSOT (`README.md`, `SOP.md`, `DOMAIN_PLUGINS.md`, `RUBRIC.md`) for adversarial documentation and test-entropy reviews |
 | [`FUNDING.yml`](FUNDING.yml) · [`PULL_REQUEST_TEMPLATE.md`](PULL_REQUEST_TEMPLATE.md) | Org-wide sponsorship links and bilingual PR template defaults (`<details><summary>简体中文</summary>` collapsible block before `## Summary`) |

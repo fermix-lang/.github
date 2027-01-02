@@ -24,12 +24,12 @@ BJ = timezone(timedelta(hours=8))
 
 
 class SessionStartTests(unittest.TestCase):
-    def test_session_start_emits_spec_output_with_redlines_and_four_lanes(self) -> None:
+    def test_session_start_emits_spec_output_with_redlines_and_claim_lock(self) -> None:
         out = guard.handle_session_start()
         hso = out["hookSpecificOutput"]
         self.assertEqual(hso["hookEventName"], "SessionStart")
         ctx = hso["additionalContext"]
-        self.assertIn("lane:agent-1", ctx)
+        self.assertIn("status:in-progress", ctx)
         self.assertIn("human:architecture", ctx)
         self.assertIn("agent:ready", ctx)
         self.assertIn("TODO.md", ctx)

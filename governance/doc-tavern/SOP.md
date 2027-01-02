@@ -34,8 +34,8 @@
   - 所有涉及语言语义、ABI、密码/能力红线、跨仓契约、安全红线或控制面门禁的裁决必须经维护者与酒馆圆桌拍板，对应 Issue 标注 `human:architecture`。
   - 圆桌终审拆解出的可执行子任务必须附带确定性验收命令与文件边界，方能标注 `agent:ready`。
   - **长周期端到端派单倾向（Long-Horizon Batching）**：Trae 云端执行层（实测如 DeepSeek 等模型在纯文档、JSON Schema 与离线测试任务中吞吐极快，单次约 8 分钟即可交付 3,600+ 行改动）**最适合承担长周期、端到端闭环的大颗粒度任务**。派单时优先将同仓关联的文档、实现、编译回归与测试打包为完整垂直切片（尤其是需要反复「编译 → 跑测 → 抓 Bug → 修复」闭环的轮子库交付、独立工具链或对抗性 Fuzz 套件），充分发挥云端沙箱 30–60 分钟级的全自动推进优势；当需要多泳道按互斥文件白名单并行，或需与 `human:architecture` 受保护改动解耦时，再按边界拆分。
-- **执行层（Trae Cloud Agents · 4 条并行泳道）**：
-  - 选单优先级、认领锁（`lane:agent-N` + `status:in-progress`）、阻塞交接（`status:blocked`）与受保护文件红线统一以 [`AGENTS.md` 第 3 节](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol) 为单一真源，本文仅保留指向链接。
+- **执行层（云端代理 · `status:in-progress` 认领锁）**：
+  - 选单优先级、认领锁（`status:in-progress`）、阻塞交接（`status:blocked`）与受保护文件红线统一以 [`governance/TRAE_CLOUD.md`](../TRAE_CLOUD.md)（由 [`AGENTS.md`](../../AGENTS.md) 第 3 节入口索引）为单一真源，本文仅保留指向链接。
 
 ### 四、标准楼层结构
 
@@ -71,7 +71,7 @@ Hosted in `fermix-lang/.github/governance/doc-tavern/SOP.md`, this SOP is the si
 3. **Dual-Layer Split & 4-Lane Trae Cloud Execution**:
    - **Roundtable / Human (`human:architecture`)**: Owns architecture, language/ABI/crypto/capability contracts, cross-repo boundaries, and governance policy decisions.
    - **Long-Horizon End-to-End Batching**: Empirical runs show Trae Cloud agents (e.g., DeepSeek) complete pure doc, JSON Schema, and offline test batches (~3,600 lines) in ~8 minutes, making them **best suited for long-horizon, self-contained, end-to-end tasks**. Prefer bundling cohesive vertical slices—especially tasks requiring iterative "compile → test → catch bugs → fix" loops such as full `fermix-wheels` libraries with C23/ASan/UBSan cross-checks, standalone CLI/toolchain suites, or adversarial fuzzing harnesses—into comprehensive `agent:ready` work packages that utilize a 30–60 minute autonomous sandbox cycle. Split into separate issues when isolating disjoint file allowlists across concurrent lanes or separating protected `human:architecture` changes.
-   - **Trae Cloud Agents (4 lanes: `lane:agent-1`..`lane:agent-4`)**: Execution-layer single source is [`AGENTS.md` Section 3](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol).
+   - **Cloud Agents (`status:in-progress` claim lock)**: Execution-layer single source is [`governance/TRAE_CLOUD.md`](../TRAE_CLOUD.md) (indexed from [`AGENTS.md`](../../AGENTS.md) Section 3).
 4. **Four-Phase Review Flow**:
    - **Phase 1 — Blind Critique (Strict 1-Persona-Per-Context Isolation)**: Every activated critic MUST run in its own isolated context / dedicated subagent (1 persona = 1 subagent, launched in parallel). Never bundle multiple critics into a single subagent or let one model switch hats across personas in the same conversation. Critics review blindly (zero visibility into other critics' drafts) and report every real, path/line- or probe-anchored defect found—with **no defect-count quota** (returning `LGTM` with checked paths/commands is valid when clean).
    - **Phase 2 — Evidence Tagging**: `07_fact_checker` verifies every contested claim against live repo files, probe artifacts, CI configs, CLI output, and Issue state (`[Verified Fact]`, `[Unshipped Promise]`, `[Doc Drift]`, `[Overclaim]`, `[CI/Test/Code Bloat]`, `[ABI/Layout Hazard]`, `[Crypto/Protocol Flaw]`, `[Capability Bypass]`, `[Formal/Code Drift]`, `[Host/Embedded Friction]`).
