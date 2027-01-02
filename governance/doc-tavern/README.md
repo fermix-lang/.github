@@ -26,7 +26,7 @@
    - 任何云端执行 Agent 不得擅自越权修改 `human:architecture` 结论或放松治理红线。
 2. **规格锁定执行层（Trae Cloud Agents · 4 并发泳道）**：
    - 架构定稿后拆解为验收标准清晰、范围闭合的任务 Issue，标记 `agent:ready`（优先安排无历史 C23 种子耦合的 `track:no-seed` 任务）。
-   - 4 条并行执行泳道（`lane:agent-1` .. `lane:agent-4`）的选单优先级、认领锁与阻塞交接规则统一以 [`AGENTS.md` 第 3 节](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol) 为单一真源，本文不再复制。
+   - 云端代理的选单优先级、`status:in-progress` 认领锁与阻塞交接规则统一以 [`governance/TRAE_CLOUD.md`](../TRAE_CLOUD.md)（由 [`AGENTS.md`](../../AGENTS.md) 第 3 节入口索引）为单一真源，本文不再复制。
 
 ### 三模式、22 角色总池与领域插件架构
 
@@ -81,6 +81,6 @@
   - **Full-House Mode (Owner-Triggered Only)** defaults to **System Full-House Mode** on `fermix-lang` repos (all 11 systems-relevant critics `02`–`06`, `08`, `12`–`16` + repo Domain Plugins, benching web roles `09`–`11` unless a deployed web site is explicitly audited).
 - **Dual-Layer Split (Architecture vs. Execution)**:
   - **Roundtable / Human (`human:architecture`)**: Decides language semantics, ABI contracts, cross-repo boundaries, governance redlines, and roadmap trade-offs.
-  - **Trae Cloud Agents (4 lanes: `lane:agent-1`..`lane:agent-4`)**: Execute spec-locked `agent:ready` tasks; the single source for lane selection priority, claim locks, and blocked handoff lives in [`AGENTS.md` Section 3](../../AGENTS.md#3-dual-layer-split--4-lane-trae-cloud-claiming-protocol).
+  - **Cloud Agents (`status:in-progress` claim lock)**: Execute spec-locked `agent:ready` tasks; the single source for task selection priority, `status:in-progress` claim locks, and blocked handoff lives in [`governance/TRAE_CLOUD.md`](../TRAE_CLOUD.md) (indexed from [`AGENTS.md`](../../AGENTS.md) Section 3).
 
 Audit verdicts and relay ledgers for all 5 repositories are archived strictly in Git under each repository's `docs/governance/doc-tavern/` directory (e.g. [`fermix/docs/governance/doc-tavern/`](https://github.com/fermix-lang/fermix/tree/main/docs/governance/doc-tavern)). **GitHub Discussions is reserved for human conversation and feedback only; posting machine logs or Doc Tavern verdicts to Discussions is prohibited.**

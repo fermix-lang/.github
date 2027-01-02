@@ -5,15 +5,15 @@ Designed to run inside `fermix-lang/.github` reusable workflows using the
 short-lived `GITHUB_TOKEN` (no static PATs in agent sandboxes).
 
 Hard invariants:
-1. Strict label allowlist: ONLY `status:in-progress`, `status:blocked`, and
-   `lane:agent-1`..`lane:agent-4` may ever be added or removed by the claim
-   controller. Protected labels (`human:architecture`, `agent:ready`,
-   `stage0-break-glass`, etc.) are never mutated.
-2. Mutual exclusion: If a target issue is already claimed (`status:in-progress`
-   with a different `lane:agent-M`), a conflicting claim is rejected without
-   overwriting the existing lock, and a diagnostic comment is posted.
+1. Strict label allowlist: ONLY `status:in-progress` and `status:blocked` may
+   ever be added or removed by the claim controller. Protected labels
+   (`human:architecture`, `agent:ready`, `stage0-break-glass`, etc.) are never
+   mutated, and legacy `lane:agent-1`..`lane:agent-4` labels are retired.
+2. Mutual exclusion: If a target issue is already claimed (`status:in-progress`),
+   a conflicting claim is rejected without overwriting the existing lock, and a
+   diagnostic comment is posted.
 3. Architecture guard: Issues carrying `human:architecture` without
-   `agent:ready` cannot be claimed by automated lanes.
+   `agent:ready` cannot be claimed by automated agents.
 4. Org-wide PR review/impact label catalog: Defines and provisions the 6
    canonical `review:*` and `impact:*` labels (intentionally excluding
    `size:*` labels) for reusable PR triage workflows.
@@ -42,21 +42,13 @@ class LabelSpec:
     description: str
 
 
-LANE_LABELS: frozenset[str] = frozenset(
-    {
-        "lane:agent-1",
-        "lane:agent-2",
-        "lane:agent-3",
-        "lane:agent-4",
-    }
-)
 STATUS_LABELS: frozenset[str] = frozenset(
     {
         "status:in-progress",
         "status:blocked",
     }
 )
-ALLOWED_LABELS: frozenset[str] = LANE_LABELS | STATUS_LABELS
+ALLOWED_LABELS: frozenset[str] = STATUS_LABELS
 
 REVIEW_LABELS: frozenset[str] = frozenset(
     {
@@ -154,6 +146,10 @@ RETIRED_NOISE_LABELS: frozenset[str] = frozenset(
         "duplicate",
         "invalid",
         "wontfix",
+        "lane:agent-1",
+        "lane:agent-2",
+        "lane:agent-3",
+        "lane:agent-4",
     }
 )
 
@@ -173,12 +169,8 @@ ISSUE_REF_RE = re.compile(
     r"|https://github\.com/(?P<url_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(?P<url_num>\d+)"
     r")"
 )
-LANE_DIRECTIVE_RE = re.compile(
-    r"(?im)(?:\b(?:Lane|Claim)\s*[:=]\s*|\blane:)(?:agent[-_])?(?P<num>[1-4])\b"
-)
-BRANCH_LANE_RE = re.compile(r"(?i)(?:^|[/._-])(?:lane|agent)[-_]?(?P<num>[1-4])(?:$|[/._-])")
 BLOCKED_DIRECTIVE_RE = re.compile(r"(?im)^\s*Status\s*[:=]\s*blocked\b|\bstatus:blocked\b")
-SLASH_CLAIM_RE = re.compile(r"(?im)^\s*/claim(?:\s+(?:lane:)?(?:agent[-_])?(?P<num>[1-4]))?\s*$")
+SLASH_CLAIM_RE = re.compile(r"(?im)^\s*/claim\b")
 SLASH_BLOCKED_RE = re.compile(r"(?im)^\s*/blocked\b")
 SLASH_UNCLAIM_RE = re.compile(r"(?im)^\s*/unclaim\b")
 
@@ -327,28 +319,14 @@ def extract_same_repo_issues(text: str, current_repo: str) -> list[int]:
     return ordered
 
 
-def extract_lane_label(title: str, body: str, branch: str = "") -> str | None:
-    for text in (body, title):
-        m = LANE_DIRECTIVE_RE.search(text)
-        if m:
-            return f"lane:agent-{m.group('num')}"
-    if branch:
-        bm = BRANCH_LANE_RE.search(branch)
-        if bm:
-            return f"lane:agent-{bm.group('num')}"
-    return None
-
-
 def compute_claim_transition(
     issue_number: int,
     current_labels: set[str],
-    requested_lane: str | None,
     blocked: bool,
     comment_target: int,
+    *,
+    allow_existing_in_progress: bool = False,
 ) -> LabelAction:
-    if requested_lane is not None and requested_lane not in LANE_LABELS:
-        raise ValueError(f"Invalid lane label: {requested_lane}")
-
     if PROTECTED_HUMAN_LABEL in current_labels and READY_LABEL not in current_labels:
         return LabelAction(
             issue_number=issue_number,
@@ -361,12 +339,7 @@ def compute_claim_transition(
             ),
         )
 
-    existing_lanes = sorted(lbl for lbl in current_labels if lbl in LANE_LABELS)
-    if (
-        BLOCKED_LABEL in current_labels
-        and not blocked
-        and (not existing_lanes or requested_lane is None or requested_lane not in existing_lanes)
-    ):
+    if BLOCKED_LABEL in current_labels and not blocked:
         return LabelAction(
             issue_number=issue_number,
             add=(),
@@ -377,21 +350,15 @@ def compute_claim_transition(
             ),
         )
 
-    if (
-        IN_PROGRESS_LABEL in current_labels
-        and existing_lanes
-        and (requested_lane is None or any(lbl != requested_lane for lbl in existing_lanes))
-    ):
-        holders = ", ".join(f"`{lbl}`" for lbl in existing_lanes)
-        req_desc = f"`{requested_lane}`" if requested_lane else "an unspecified lane"
+    if IN_PROGRESS_LABEL in current_labels and not blocked and not allow_existing_in_progress:
         return LabelAction(
             issue_number=issue_number,
             add=(),
             remove=(),
             comment_target=comment_target,
             comment_body=(
-                f"Mutual-exclusion claim conflict on `#{issue_number}`: already locked by "
-                f"{holders} (`{IN_PROGRESS_LABEL}`); refusing overwrite for {req_desc}."
+                f"Mutual-exclusion claim conflict on `#{issue_number}`: already locked "
+                f"(`{IN_PROGRESS_LABEL}`); refusing duplicate claim."
             ),
         )
 
@@ -408,9 +375,6 @@ def compute_claim_transition(
         if BLOCKED_LABEL in current_labels:
             to_remove.append(BLOCKED_LABEL)
 
-    if requested_lane and requested_lane not in current_labels:
-        to_add.append(requested_lane)
-
     return LabelAction(
         issue_number=issue_number,
         add=tuple(sorted(lbl for lbl in to_add if lbl in ALLOWED_LABELS)),
@@ -421,19 +385,11 @@ def compute_claim_transition(
 def compute_release_transition(
     issue_number: int,
     current_labels: set[str],
-    requested_lane: str | None,
 ) -> LabelAction:
     to_remove: list[str] = []
     for status_lbl in (IN_PROGRESS_LABEL, BLOCKED_LABEL):
         if status_lbl in current_labels:
             to_remove.append(status_lbl)
-    if requested_lane is not None:
-        if requested_lane in current_labels:
-            to_remove.append(requested_lane)
-    else:
-        for lane_lbl in sorted(LANE_LABELS):
-            if lane_lbl in current_labels:
-                to_remove.append(lane_lbl)
     return LabelAction(
         issue_number=issue_number,
         add=(),
@@ -463,15 +419,10 @@ def handle_pull_request_event(
     pr_number = int(pr.get("number", 0))
     title = str(pr.get("title") or "")
     body = str(pr.get("body") or "")
-    raw_head = pr.get("head")
-    head: dict[str, Any] = raw_head if isinstance(raw_head, dict) else {}
-    branch = str(head.get("ref") or "")
-
     issues = extract_same_repo_issues(f"{title}\n{body}", repo)
     if not issues:
         return []
 
-    lane = extract_lane_label(title, body, branch)
     is_blocked = bool(BLOCKED_DIRECTIVE_RE.search(f"{title}\n{body}"))
     actions: list[LabelAction] = []
 
@@ -481,7 +432,7 @@ def handle_pull_request_event(
             continue
         current_labels = client.get_issue_labels(repo, issue_num)
         if action_name == "closed":
-            act = compute_release_transition(issue_num, current_labels, lane)
+            act = compute_release_transition(issue_num, current_labels)
         elif action_name in {
             "opened",
             "reopened",
@@ -492,9 +443,9 @@ def handle_pull_request_event(
             act = compute_claim_transition(
                 issue_number=issue_num,
                 current_labels=current_labels,
-                requested_lane=lane,
                 blocked=is_blocked,
                 comment_target=pr_number,
+                allow_existing_in_progress=(action_name != "opened"),
             )
         else:
             continue
@@ -548,14 +499,10 @@ def handle_issue_comment_event(
         if isinstance(lbl, dict) and isinstance(lbl.get("name"), str)
     }
 
-    claim_m = SLASH_CLAIM_RE.search(body)
-    if claim_m:
-        lane_num = claim_m.group("num")
-        lane = f"lane:agent-{lane_num}" if lane_num else None
+    if SLASH_CLAIM_RE.search(body):
         act = compute_claim_transition(
             issue_number=issue_number,
             current_labels=current_labels,
-            requested_lane=lane,
             blocked=False,
             comment_target=issue_number,
         )
@@ -566,7 +513,6 @@ def handle_issue_comment_event(
         act = compute_claim_transition(
             issue_number=issue_number,
             current_labels=current_labels,
-            requested_lane=None,
             blocked=True,
             comment_target=issue_number,
         )
@@ -574,7 +520,7 @@ def handle_issue_comment_event(
         return [act]
 
     if SLASH_UNCLAIM_RE.search(body):
-        act = compute_release_transition(issue_number, current_labels, requested_lane=None)
+        act = compute_release_transition(issue_number, current_labels)
         apply_action(client, repo, act)
         return [act]
 

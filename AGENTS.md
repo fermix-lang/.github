@@ -31,7 +31,7 @@ Default review mode is **Dynamic Routing Mode** (`00_dispatch_router` activates 
 
 ## 3. Trae Cloud Agent Entry Point
 
-- **Trae Cloud sessions**: Read [`governance/TRAE_CLOUD.md`](governance/TRAE_CLOUD.md) before starting work for the 4-Lane claiming protocol, mandatory **Draft PR only** rule (`gh pr create --draft`; no `gh pr ready`, auto-merge, or direct merge), continuous multi-issue queueing, and cloud enforcement boundaries (local desktop IDE hooks remain in `scripts/trae_hook_guard.py` and do not run in Trae Cloud).
+- **Trae Cloud sessions**: Read [`governance/TRAE_CLOUD.md`](governance/TRAE_CLOUD.md) before starting work for the `status:in-progress` claiming protocol, mandatory **Draft PR only** rule (`gh pr create --draft`; no `gh pr ready`, auto-merge, or direct merge), continuous multi-issue queueing, and cloud enforcement boundaries (local desktop IDE hooks remain in `scripts/trae_hook_guard.py` and do not run in Trae Cloud).
 
 ## 4. Local Verification Commands
 
